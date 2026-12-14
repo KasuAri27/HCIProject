@@ -29,6 +29,18 @@ def chat_stream(messages: list, api_base: str, api_key: str, model: str,
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
+            headers = getattr(response, "headers", None)
+            content_type = ((headers.get("Content-Type") if headers else "") or "").lower()
+            # 兼容部分不返回 text/event-stream 而直接返回普通 JSON 的兼容服务或测试替身。
+            if "application/json" in content_type:
+                body = json.loads(response.read().decode("utf-8"))
+                if body.get("error"):
+                    raise LLMError("模型服务返回生成错误")
+                choices = body.get("choices") or []
+                text = choices[0].get("message", {}).get("content") if choices else None
+                if isinstance(text, str) and text:
+                    yield text
+                return
             for line in response:
                 line = line.decode("utf-8").strip()
                 if not line.startswith("data:"):
@@ -92,7 +104,7 @@ def chat(
         LLMError: 网络错误、鉴权失败或返回异常时抛出。
     """
     if not api_key:
-        raise LLMError("未配置 API Key，请先在页面右上角「API 设置」中填写，或设置环境变量 LLM_API_KEY")
+        raise LLMError("未配置 API Key，请先在设置弹窗的「API 配置」中填写，或设置环境变量 LLM_API_KEY")
 
     url = api_base.rstrip("/") + "/chat/completions"
     payload = json.dumps(

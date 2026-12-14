@@ -9,7 +9,7 @@
   gap: 3px 25px;
 }
 .tools-brand { color: var(--ink); font-weight: 650; text-decoration: none; }
-.tools-header nav { display: flex; align-items: stretch; gap: 5px; }
+.tools-header nav { display: flex; align-items: stretch; flex-wrap: wrap; gap: 5px; }
 .tools-header nav a {
   display: inline-flex;
   align-items: center;

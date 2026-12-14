@@ -22,6 +22,11 @@
     trigger.setAttribute("aria-expanded", "true");
     dialog.dispatchEvent(new CustomEvent("settings:open", { detail: { section: name } }));
   }
+  // 供工作台其他模块（如未配置 API 时的快捷引导）直接打开指定设置板块。
+  window.openWorkspaceSettings = (section = "user") => {
+    openSettings(section);
+    dialog.querySelector(".workspace-section:not([hidden]) h2")?.focus();
+  };
   trigger.addEventListener("click", () => {
     openSettings();
     dialog.querySelector(".workspace-section:not([hidden]) h2").focus();

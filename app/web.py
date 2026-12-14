@@ -622,11 +622,41 @@ def api_chat_get():
         return jsonify({"error": str(exc)}), 400
 
 
+def _sse_response(events):
+    """将事件生成器包装为标准 SSE 响应，客户端断开时主动关闭生成器释放上游连接。"""
+    def generate():
+        try:
+            yield 'data: {"started":true}\n\n'
+            for payload in events:
+                yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        except (ValueError, llm.LLMError) as exc:
+            yield f"data: {json.dumps({'error': str(exc)}, ensure_ascii=False)}\n\n"
+        finally:
+            events.close()
+    return Response(
+        generate(),
+        mimetype="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.route("/api/chat", methods=["POST"])
 def api_chat_post():
-    parsed, err = chapter_chat.parse_body(request.get_json(silent=True))
+    raw = request.get_json(silent=True)
+    parsed, err = chapter_chat.parse_body(raw)
     if err:
         return jsonify({"error": err}), 400
+    if isinstance(raw, dict) and raw.get("stream") is True:
+        return _sse_response(
+            chapter_chat.chat_stream(
+                parsed["doc_id"],
+                parsed["title"],
+                parsed["question"],
+                parsed["quote"],
+                parsed["block_id"],
+                parsed.get("thread_id"),
+            )
+        )
     try:
         result = chapter_chat.chat(
             parsed["doc_id"],
@@ -789,6 +819,8 @@ def api_ask():
         limit = int(data.get("limit") or 10)
     except (TypeError, ValueError):
         limit = 10
+    if data.get("stream") is True:
+        return _sse_response(search.ask_stream(query, doc_id=doc_id, limit=limit))
     try:
         result = search.ask(query, doc_id=doc_id, limit=limit)
     except llm.LLMError as exc:

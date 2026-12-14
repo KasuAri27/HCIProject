@@ -79,15 +79,25 @@ class ReaderAgentTests(unittest.TestCase):
         self.upload_and_open("gesture.pdf", buffer.getvalue())
         paper = self.page.locator(".pdfViewer .page").first
         expect(paper.locator("canvas")).to_be_visible()
-        expect(self.page.locator(".pdf-toolbar, #pdf-fit")).to_have_count(0)
+        controls = self.page.locator("#pdf-mini-controls")
+        expect(controls).to_be_visible()
         reader = self.page.locator("#pdf-viewer-container")
         initial = paper.bounding_box()["width"]
         self.assertLess(initial, reader.bounding_box()["width"])
+        # 左键点击归还文本划选，不再误触发放大。
         paper.click(position={"x": 150, "y": 200})
+        self.assertAlmostEqual(paper.bounding_box()["width"], initial, delta=1.0)
+        # 通过底部迷你控制条放大与缩小。
+        self.page.locator("#pdf-zoom-in").click()
         self.page.wait_for_function("(width) => document.querySelector('.pdfViewer .page').getBoundingClientRect().width > width", arg=initial)
         larger = paper.bounding_box()["width"]
-        paper.click(position={"x": 150, "y": 200}, button="right")
+        self.page.locator("#pdf-zoom-out").click()
         self.page.wait_for_function("(width) => document.querySelector('.pdfViewer .page').getBoundingClientRect().width < width", arg=larger)
+        # 页码输入跳转到第 2 页。
+        page_input = self.page.locator("#pdf-page-input")
+        page_input.fill("2")
+        page_input.press("Enter")
+        expect(page_input).to_have_value("2")
         self.page.locator("#btn-chat-toggle").click()
         self.page.set_viewport_size({"width": 1600, "height": 956})
         self.page.wait_for_function("(width) => document.querySelector('.pdfViewer .page').getBoundingClientRect().width > width", arg=initial + 40)

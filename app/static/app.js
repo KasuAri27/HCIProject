@@ -149,6 +149,8 @@ const chatMessagesEl = $("chat-messages");
 const chatSuggestionsEl = $("chat-suggestions");
 const chatInput = $("chat-input");
 const btnChatSend = $("btn-chat-send");
+const btnChatStop = $("btn-chat-stop");
+let activeStreamController = null;
 const notesEmpty = $("notes-empty");
 const notesLayout = $("notes-layout");
 const notesSaveStatus = $("notes-save-status");
@@ -291,6 +293,114 @@ function setRightRail(open, animate = true) {
   document.body.classList.remove("rail-right-open");
   syncChatToggle();
   applyWorkspaceWidths();
+  persistWorkspaceContext();
+}
+
+// ------------------------------------------------------------
+// 跨页面上下文保持（sessionStorage）：返回工作台时保留草稿与 AI 栏状态
+// ------------------------------------------------------------
+const WORKSPACE_CONTEXT_KEY = "learning.workspaceContext";
+
+function loadWorkspaceContext() {
+  try {
+    return JSON.parse(sessionStorage.getItem(WORKSPACE_CONTEXT_KEY) || "null") || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function persistWorkspaceContext() {
+  try {
+    sessionStorage.setItem(
+      WORKSPACE_CONTEXT_KEY,
+      JSON.stringify({
+        chatDraft: chatInput ? chatInput.value : "",
+        chatOpen: !document.body.classList.contains("rail-right-closed"),
+      })
+    );
+  } catch (e) {
+    /* 隐私模式或禁用存储时静默降级 */
+  }
+}
+
+// 初始化时恢复未发送的对话草稿与 AI 栏展开态。
+const initialWorkspaceContext = loadWorkspaceContext();
+if (typeof initialWorkspaceContext.chatDraft === "string" && initialWorkspaceContext.chatDraft) {
+  chatInput.value = initialWorkspaceContext.chatDraft;
+}
+if (initialWorkspaceContext.chatOpen === false) {
+  document.body.classList.add("rail-right-closed");
+  railRight.inert = true;
+  railRight.setAttribute("aria-hidden", "true");
+  railRight.dataset.slideState = "closed";
+}
+chatInput.addEventListener("input", persistWorkspaceContext);
+
+/**
+ * 消费后端 SSE 流式响应，逐条解析 `data: {...}` 事件并回调给界面。
+ * 遇到 HTTP 非 200 或服务端 error 事件时抛出 Error，供调用方展示重试引导。
+ */
+async function consumeSse(url, payload, { signal, onStage, onDelta, onDone } = {}) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `请求失败 (${res.status})`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let finalData = null;
+
+  const processBlock = (block) => {
+    const lines = block.split(/\r?\n/);
+    for (const raw of lines) {
+      if (!raw.startsWith("data:")) continue;
+      const text = raw.slice(5).trim();
+      if (!text) continue;
+      const event = JSON.parse(text);
+      if (event.error) throw new Error(event.error);
+      if (event.stage && onStage) onStage(event.stage);
+      if (typeof event.delta === "string" && event.delta && onDelta) onDelta(event.delta);
+      if (event.done) {
+        finalData = event;
+        if (onDone) onDone(event);
+      }
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split(/\r?\n\r?\n/);
+    buffer = parts.pop() || "";
+    for (const part of parts) {
+      if (part.trim()) processBlock(part);
+    }
+  }
+  if (buffer.trim()) processBlock(buffer);
+  return finalData;
+}
+
+function stageLabel(stage) {
+  if (stage === "retrieving") return "检索资料中…";
+  if (stage === "generating") return "生成中…";
+  return "思考中…";
+}
+
+function isMissingApiKeyError(message) {
+  return /API Key|配置 API|配置接口/i.test(String(message || ""));
+}
+
+function openApiSettingsPanel() {
+  if (typeof window.openWorkspaceSettings === "function") {
+    window.openWorkspaceSettings("api");
+  }
 }
 
 btnRailToggle.addEventListener("click", () => {
@@ -660,20 +770,58 @@ async function openSearchHit(hit) {
   await focusBlock(hit.block_id, hit.document_id);
 }
 
-async function askAcrossDocuments() {
-  const query = (librarySearch.value || "").trim();
+async function askAcrossDocuments(retryQuery = "") {
+  const query = (retryQuery || librarySearch.value || "").trim();
   if (!query) return showToast("先输入关键词");
+  if (chatSending) return;
+  openRightRail();
+  switchTab("chat");
   if (!llmConfigured()) {
+    chatMessages.push({ role: "user", content: `跨资料：${query}`, via: "ask" });
+    chatMessages.push({
+      role: "assistant",
+      content: "请先在设置中配置 API Key；全文检索仍然可用。",
+      via: "ask",
+      error: true,
+      needsApi: true,
+      retry: { kind: "ask", query },
+    });
+    renderChat();
     showToast("请先配置 API；全文检索仍然可用");
     return;
   }
-  openRightRail();
-  switchTab("chat");
+  chatSending = true;
+  const controller = new AbortController();
+  activeStreamController = controller;
+  updateLlmStatus();
   chatMessages.push({ role: "user", content: `跨资料：${query}`, via: "ask" });
-  chatMessages.push({ role: "assistant", content: "正在检索并回答…", pending: true });
+  const pendingMsg = {
+    role: "assistant",
+    content: "",
+    via: "ask",
+    streaming: true,
+    stageText: stageLabel("retrieving"),
+  };
+  chatMessages.push(pendingMsg);
   renderChat();
   try {
-    const data = await postJson("/api/ask", { query });
+    const data = await consumeSse(
+      "/api/ask",
+      { query, stream: true },
+      {
+        signal: controller.signal,
+        onStage: (stage) => {
+          pendingMsg.stageText = stageLabel(stage);
+          updateStreamingMessageEl(pendingMsg);
+        },
+        onDelta: (delta) => {
+          pendingMsg.content += delta;
+          pendingMsg.stageText = stageLabel("generating");
+          updateStreamingMessageEl(pendingMsg);
+        },
+      }
+    );
+    if (!data) throw new Error("回答未正常结束，请重试");
     for (const citation of data.citations || []) {
       citeDocs[citation.block_id] = citation;
     }
@@ -687,13 +835,29 @@ async function askAcrossDocuments() {
     renderChat();
   } catch (e) {
     chatMessages.pop();
-    chatMessages.push({
-      role: "assistant",
-      content: `跨资料提问失败：${e.message}`,
-      via: "ask",
-    });
-    renderChat();
-    showToast(e.message, 5000);
+    if (e.name === "AbortError") {
+      chatMessages.push({
+        role: "assistant",
+        content: pendingMsg.content ? `${pendingMsg.content}\n\n*（已停止生成）*` : "已停止生成。",
+        via: "ask",
+      });
+      renderChat();
+    } else {
+      chatMessages.push({
+        role: "assistant",
+        content: `跨资料提问失败：${e.message}`,
+        via: "ask",
+        error: true,
+        needsApi: isMissingApiKeyError(e.message),
+        retry: { kind: "ask", query },
+      });
+      renderChat();
+      showToast(e.message, 5000);
+    }
+  } finally {
+    if (activeStreamController === controller) activeStreamController = null;
+    chatSending = false;
+    updateLlmStatus();
   }
 }
 
@@ -1605,6 +1769,18 @@ async function refreshChatSuggestions() {
   }
 }
 
+function updateStreamingMessageEl(message) {
+  const node = chatMessagesEl.querySelector(".msg-streaming");
+  if (!node) return;
+  const stageEl = node.querySelector(".msg-stage");
+  if (stageEl) stageEl.textContent = message.stageText || "生成中…";
+  const bodyEl = node.querySelector(".msg-body");
+  if (bodyEl) {
+    bodyEl.textContent = message.content || "";
+  }
+  chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+}
+
 function renderChat() {
   if (!currentDocId() || !chatMessages.length) {
     chatMessagesEl.replaceChildren();
@@ -1614,10 +1790,27 @@ function renderChat() {
     .map((m, index) => {
       const isUser = m.role === "user";
       const roleLabel = isUser ? "你" : m.via === "ask" ? "助教 · 跨资料" : "助教";
+      if (m.streaming) {
+        return `<div class="msg msg-ai msg-streaming">
+          <p class="msg-role">${roleLabel}</p>
+          <div class="msg-stage">${escapeHtml(m.stageText || "思考中…")}</div>
+          <div class="msg-body">${escapeHtml(m.content || "")}</div>
+        </div>`;
+      }
       if (m.pending) {
         return `<div class="msg msg-ai">
           <p class="msg-role">${roleLabel}</p>
           <div class="loading">检索并回答中…</div>
+        </div>`;
+      }
+      if (m.error) {
+        return `<div class="msg msg-ai msg-error-card">
+          <p class="msg-role">${roleLabel}</p>
+          <p class="msg-error-text">${escapeHtml(m.content || "请求失败")}</p>
+          <div class="msg-actions-inline">
+            ${m.retry ? `<button type="button" class="btn btn-small btn-primary" data-retry-message="${index}">重试</button>` : ""}
+            ${m.needsApi ? `<button type="button" class="btn btn-small" data-open-api-settings="true">打开 API 设置</button>` : ""}
+          </div>
         </div>`;
       }
       const sources =
@@ -1649,6 +1842,22 @@ function renderChat() {
       const docId = btn.dataset.docId;
       if (docId) loadDocument(docId, { markOpen: true });
     });
+  });
+  chatMessagesEl.querySelectorAll("[data-retry-message]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.retryMessage);
+      const item = chatMessages[idx];
+      if (!item || !item.retry) return;
+      const retry = item.retry;
+      // 移除失败卡片及其对应的临时用户气泡，再重新发送。
+      chatMessages.splice(Math.max(0, idx - 1), 2);
+      renderChat();
+      if (retry.kind === "ask") askAcrossDocuments(retry.query);
+      else sendChat(retry.question, retry.quote);
+    });
+  });
+  chatMessagesEl.querySelectorAll("[data-open-api-settings]").forEach((btn) => {
+    btn.addEventListener("click", () => openApiSettingsPanel());
   });
   chatMessagesEl.querySelectorAll("[data-note-message]").forEach((button) => {
     button.addEventListener("click", async () => {
@@ -1693,13 +1902,22 @@ async function sendChat(question, quote) {
     showToast(currentDocId() ? "资料还没解析完成" : "先打开一份资料，再提问");
     return;
   }
-  if (!llmConfigured()) {
-    showToast("请先在 API 设置中配置接口；阅读和笔记不受影响");
-    return;
-  }
   const q = (question || "").trim();
   if (!q && !quote) {
     showToast("先写一句问题，或在正文里划选一段");
+    return;
+  }
+  if (!llmConfigured()) {
+    chatMessages.push({ role: "user", content: q || "讲这段", quote: quote || "" });
+    chatMessages.push({
+      role: "assistant",
+      content: "请先在设置中配置 API Key；阅读和笔记不受影响。",
+      error: true,
+      needsApi: true,
+      retry: { kind: "chat", question: q, quote: quote || "" },
+    });
+    renderChat();
+    showToast("请先在 API 设置中配置接口；阅读和笔记不受影响");
     return;
   }
   const requestedDoc = currentDocId();
@@ -1712,6 +1930,8 @@ async function sendChat(question, quote) {
   }
   if (chatSending || requestedDoc !== currentDocId() || requestedThread !== activeThreadId) return;
   chatSending = true;
+  const controller = new AbortController();
+  activeStreamController = controller;
   const sendingDocId = currentDocId();
   const sendingThreadId = activeThreadId;
   const inputAtSend = chatInput.value;
@@ -1719,34 +1939,89 @@ async function sendChat(question, quote) {
   suggestionsController?.abort();
   chatSuggestionsEl.setAttribute("aria-busy", "false");
   updateLlmStatus();
-  chatMessagesEl.insertAdjacentHTML("beforeend", '<div class="loading chat-pending">思考中…</div>');
+  const baseCount = chatMessages.length;
+  const optimisticUser = { role: "user", content: q || "讲这段", quote: quote || "" };
+  const streamingMsg = {
+    role: "assistant",
+    content: "",
+    streaming: true,
+    stageText: stageLabel("retrieving"),
+  };
+  chatMessages.push(optimisticUser, streamingMsg);
+  renderChat();
   try {
-    const data = await postJson("/api/chat", {
-      doc_id: sendingDocId,
-      ...(sendingThreadId ? { thread_id: sendingThreadId } : {}),
-      title: currentDoc ? currentDoc.title : undefined,
-      question: q || "讲这段",
-      quote: quote || undefined,
-      block_id: quote ? (selection && selection.blockId) || undefined : undefined,
-    });
+    const data = await consumeSse(
+      "/api/chat",
+      {
+        doc_id: sendingDocId,
+        ...(sendingThreadId ? { thread_id: sendingThreadId } : {}),
+        title: currentDoc ? currentDoc.title : undefined,
+        question: q || "讲这段",
+        quote: quote || undefined,
+        block_id: quote ? (selection && selection.blockId) || undefined : undefined,
+        stream: true,
+      },
+      {
+        signal: controller.signal,
+        onStage: (stage) => {
+          if (sendingDocId !== currentDocId() || sendingThreadId !== activeThreadId) return;
+          streamingMsg.stageText = stageLabel(stage);
+          updateStreamingMessageEl(streamingMsg);
+        },
+        onDelta: (delta) => {
+          if (sendingDocId !== currentDocId() || sendingThreadId !== activeThreadId) return;
+          streamingMsg.content += delta;
+          streamingMsg.stageText = stageLabel("generating");
+          updateStreamingMessageEl(streamingMsg);
+        },
+      }
+    );
     if (sendingDocId !== currentDocId() || sendingThreadId !== activeThreadId) return;
+    if (!data) throw new Error("回答未正常结束，请重试");
     activeThreadId = data.thread_id || sendingThreadId;
     if (activeThreadId) threadByDocument.set(sendingDocId, activeThreadId);
     chatMessages = data.messages || [];
     renderChat();
-    if (chatInput.value === inputAtSend) chatInput.value = "";
+    if (chatInput.value === inputAtSend) {
+      chatInput.value = "";
+      persistWorkspaceContext();
+    }
     fetchLibraryData().catch(() => {});
   } catch (e) {
-    showToast(e.message, 5000);
+    if (sendingDocId === currentDocId() && sendingThreadId === activeThreadId) {
+      chatMessages.length = baseCount;
+      if (e.name === "AbortError") {
+        if (streamingMsg.content) {
+          chatMessages.push(optimisticUser, {
+            role: "assistant",
+            content: `${streamingMsg.content}\n\n*（已停止生成，本次未写入历史）*`,
+          });
+        }
+        renderChat();
+      } else {
+        chatMessages.push(optimisticUser, {
+          role: "assistant",
+          content: e.message || "发送失败",
+          error: true,
+          needsApi: isMissingApiKeyError(e.message),
+          retry: { kind: "chat", question: q, quote: quote || "" },
+        });
+        renderChat();
+        showToast(e.message, 5000);
+      }
+    }
   } finally {
+    if (activeStreamController === controller) activeStreamController = null;
     chatSending = false;
-    chatMessagesEl.querySelector(".chat-pending")?.remove();
     updateLlmStatus();
     scheduleChatSuggestions();
   }
 }
 
 btnChatSend.addEventListener("click", () => sendChat(chatInput.value, ""));
+btnChatStop?.addEventListener("click", () => {
+  activeStreamController?.abort();
+});
 chatInput.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
@@ -2217,6 +2492,7 @@ async function loadTopbarProfile() {
 function updateLlmStatus() {
   const canAI = ready() && llmConfigured();
   btnChatSend.disabled = !canAI || chatSending;
+  if (btnChatStop) btnChatStop.hidden = !chatSending;
   chatSuggestionsEl.querySelectorAll("button").forEach((button) => { button.disabled = chatSending; });
 }
 
