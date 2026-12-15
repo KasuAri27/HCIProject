@@ -191,17 +191,12 @@ def _context(results: list[dict], max_chars: int = 50000) -> dict:
     }
 
 
-def ask(query: str, doc_id: str = "", limit: int = 10) -> dict:
-    """检索多份资料后回答，返回答案、引用与来源列表。"""
+def _prepare_ask_context(query: str, doc_id: str = "", limit: int = 10) -> tuple[str, dict | None, list[dict]]:
+    """检索多份资料并组装跨文档问答上下文；未命中时返回 None。"""
     query = (query or "").strip()[:2000]
     found = search(query, limit=max(3, min(20, limit)), doc_id=doc_id)
     if not found["results"]:
-        return {
-            "query": query,
-            "answer": "没有在当前资料中找到相关内容。可以换个关键词，或先导入更多资料。",
-            "citations": [],
-            "sources": [],
-        }
+        return query, None, []
 
     rows_by_id = _rows_by_ids([result["block_id"] for result in found["results"]])
     picked = []
@@ -228,13 +223,15 @@ def ask(query: str, doc_id: str = "", limit: int = 10) -> dict:
         "请只依据以上多份资料回答。引用原文时在句末加 [cite:<block_id>]；"
         "资料之间说法不一致时分别说明；资料未覆盖的部分明确说「资料未覆盖」。"
     )
-    reply = llm.chat(
-        [
-            {"role": "system", "content": SYSTEM_RULES},
-            {"role": "user", "content": user_content},
-        ],
-        **api_config.llm_kwargs(),
-    )
+    messages = [
+        {"role": "system", "content": SYSTEM_RULES},
+        {"role": "user", "content": user_content},
+    ]
+    return query, context, messages
+
+
+def _finalize_ask(query: str, reply: str, context: dict) -> dict:
+    """对跨文档问答回复做引用白名单校验并提取来源列表。"""
     answer, citations = ai_context.clean_citations(reply, context)
     sources = []
     seen_docs: set[str] = set()
@@ -256,3 +253,42 @@ def ask(query: str, doc_id: str = "", limit: int = 10) -> dict:
         "citations": citations,
         "sources": sources,
     }
+
+
+def ask(query: str, doc_id: str = "", limit: int = 10) -> dict:
+    """检索多份资料后回答，返回答案、引用与来源列表。"""
+    query, context, messages = _prepare_ask_context(query, doc_id=doc_id, limit=limit)
+    if context is None:
+        return {
+            "query": query,
+            "answer": "没有在当前资料中找到相关内容。可以换个关键词，或先导入更多资料。",
+            "citations": [],
+            "sources": [],
+        }
+    reply = llm.chat(messages, **api_config.llm_kwargs())
+    return _finalize_ask(query, reply, context)
+
+
+def ask_stream(query: str, doc_id: str = "", limit: int = 10):
+    """流式跨资料问答：推送检索/生成阶段与文本增量，结束后输出校验后的引用与来源。"""
+    yield {"stage": "retrieving"}
+    query, context, messages = _prepare_ask_context(query, doc_id=doc_id, limit=limit)
+    if context is None:
+        yield {
+            "done": True,
+            "query": query,
+            "answer": "没有在当前资料中找到相关内容。可以换个关键词，或先导入更多资料。",
+            "citations": [],
+            "sources": [],
+        }
+        return
+    yield {"stage": "generating"}
+    parts: list[str] = []
+    chunks = llm.chat_stream(messages, **api_config.llm_kwargs())
+    try:
+        for text in chunks:
+            parts.append(text)
+            yield {"delta": text}
+    finally:
+        chunks.close()
+    yield {"done": True, **_finalize_ask(query, "".join(parts), context)}

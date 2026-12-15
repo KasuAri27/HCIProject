@@ -15,6 +15,9 @@
     <a class="sky-brand" href="{{ url_for('index') }}">学习助手</a>
     <nav aria-label="学习导航">
       <a href="{{ url_for('index') }}">工作台</a>
+      <a href="{{ url_for('sky_page') }}" aria-current="page">知识星空图</a>
+      <a href="{{ url_for('tools_page') }}">学习工具</a>
+      <a class="sky-settings-link" href="{{ url_for('index') }}?panel=user">设置</a>
     </nav>
   </header>
   <main class="sky-main">
@@ -37,6 +40,7 @@
           <i class="ks-glyph" data-state="mastered" title="已掌握"></i>
         </div>
         <span class="ks-progress" aria-live="polite"></span>
+        <a class="ks-node-action" id="ks-node-action" hidden></a>
         <div class="ks-error" role="status" hidden></div>
       </div>
     </section>

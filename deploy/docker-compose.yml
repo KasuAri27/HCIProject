@@ -1,0 +1,62 @@
+x-app-common: &app-common
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+  restart: unless-stopped
+  environment:
+    LEARN_DB: /data/learning.db
+    LEARN_LIBRARY_DIR: /data/library
+    LEARN_ORIGINALS_DIR: /data/originals
+    LEARN_BACKUP_DIR: /data/backups
+    LEARN_LOCK_SETTINGS: "1"
+    LEARN_AI_RATE_LIMIT: "${LEARN_AI_RATE_LIMIT:-20}"
+    LEARN_MAX_UPLOAD_MB: "${LEARN_MAX_UPLOAD_MB:-30}"
+    LLM_API_BASE: "${LLM_API_BASE:-https://api.deepseek.com/v1}"
+    LLM_API_KEY: "${LLM_API_KEY}"
+    LLM_MODEL: "${LLM_MODEL:-deepseek-v4.1-flash-1214}"
+    LLM_TIMEOUT: "${LLM_TIMEOUT:-180}"
+
+services:
+  app-u1:
+    <<: *app-common
+    volumes:
+      - u1_data:/data
+      - ./seed-library:/seed-library:ro
+
+  app-u2:
+    <<: *app-common
+    volumes:
+      - u2_data:/data
+      - ./seed-library:/seed-library:ro
+
+  app-u3:
+    <<: *app-common
+    volumes:
+      - u3_data:/data
+      - ./seed-library:/seed-library:ro
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN_SUFFIX: "${DOMAIN_SUFFIX}"
+      DEMO_USER: "${DEMO_USER:-demo}"
+      DEMO_PASS_HASH: "${DEMO_PASS_HASH}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app-u1
+      - app-u2
+      - app-u3
+
+volumes:
+  u1_data:
+  u2_data:
+  u3_data:
+  caddy_data:
+  caddy_config:

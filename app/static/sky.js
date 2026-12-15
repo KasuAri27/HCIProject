@@ -9,6 +9,7 @@
   const picker = $("select");
   const labels = $(".ks-labels");
   const progressLabel = $(".ks-progress");
+  const nodeAction = $(".ks-node-action");
   const error = $(".ks-error");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   let THREE, renderer, post = null;
@@ -43,7 +44,7 @@
   // 默认视角（全景模式与载入课程时使用）
   const HOME_YAW = -0.32, HOME_PITCH = 0.34;
   // 节点格式：[名称, 纬度, 经度, 前置节点, 进度, 已掌握?]；纬度、经度为 null 时自动排布
-  const courses = [{ name: "微积分", concepts: [
+  const sampleCourses = [{ name: "微积分", concepts: [
     ["函数", 0, 0, [], 64],
     ["极限", 43, 10, [0], 100, true],
     ["平均变化率", -12, -37, [0], 82],
@@ -100,9 +101,34 @@
     ["最大似然估计", null, null, [7, 5], 0],
     ["假设检验", null, null, [9, 12], 0],
   ] }];
-  const maxEdges = Math.max(...courses.map(({ concepts }) => concepts.reduce((sum, node) => sum + node[3].length, 0)));
+  // 优先从 /api/sky 读取真实课程与章节图谱；空库或接口异常时平滑回退到内置样例。
+  let courses = sampleCourses;
+  try {
+    const response = await fetch("/api/sky", { headers: { Accept: "application/json" } });
+    if (response.ok) {
+      const payload = await response.json();
+      if (Array.isArray(payload.courses) && payload.courses.length) {
+        courses = payload.courses.map(course => ({
+          name: course.name,
+          source: "library",
+          concepts: course.nodes.map(node => [
+            node.name, null, null, node.prereqs || [], node.progress || 0, Boolean(node.mastered),
+          ]),
+          meta: course.nodes.map(node => ({
+            docId: node.doc_id || "",
+            docTitle: node.doc_title || "",
+            blockId: node.block_id || "",
+            kind: node.kind || "chapter",
+          })),
+        }));
+      }
+    }
+  } catch (cause) {
+    console.warn("读取真实课程星空失败，已回退内置样例", cause);
+  }
+  const maxEdges = Math.max(1, ...courses.map(({ concepts }) => concepts.reduce((sum, node) => sum + node[3].length, 0)));
   // 当前课程的数据；切换课程时由 loadCourse 重新赋值
-  let concepts = [], edges = [], adjacency = [], reachable = new Set(), positions = [];
+  let concepts = [], nodeMeta = [], edges = [], adjacency = [], reachable = new Set(), positions = [];
   const displayName = id => concepts[id][4] > 0 || reachable.has(id) ? concepts[id][0] : "???";
   const isLocked = id => displayName(id) === "???";
   const stateOf = id => concepts[id][5] ? "mastered" : concepts[id][4] === 100 ? "done"
@@ -124,7 +150,7 @@
     const count = list.length, golden = Math.PI * (3 - Math.sqrt(5));
     const points = list.map((_, i) => {
       if (i === centerId) return new THREE.Vector3();
-      const y = 1 - 2 * (i - 0.5) / (count - 1), ring = Math.sqrt(1 - y * y);
+      const y = 1 - 2 * (i - 0.5) / Math.max(1, count - 1), ring = Math.sqrt(Math.max(0, 1 - y * y));
       return new THREE.Vector3(Math.cos(i * golden) * ring, y, Math.sin(i * golden) * ring);
     });
     const links = list.flatMap((node, to) => node[3].map(from => [from, to]))
@@ -1086,6 +1112,18 @@
     }
     records.forEach((record, i) => { record.marker.dataset.selected = String(i === selected); });
     progressLabel.textContent = `${displayName(selected)}，学习进度 ${concepts[selected][4]}%${concepts[selected][5] ? "，已掌握" : ""}`;
+    if (nodeAction) {
+      const meta = nodeMeta[selected];
+      if (meta && meta.docId && !isLocked(selected)) {
+        const params = new URLSearchParams({ doc: meta.docId });
+        if (meta.blockId) params.set("block", meta.blockId);
+        nodeAction.href = `/?${params.toString()}`;
+        nodeAction.textContent = `前往学习 · ${meta.docTitle || displayName(selected)}`;
+        nodeAction.hidden = false;
+      } else {
+        nodeAction.hidden = true;
+      }
+    }
     updateEdges();
     labelsDirty = true;
     wake();
@@ -1099,6 +1137,7 @@
       group.traverse(object => object.material?.dispose());
     }
     ({ concepts } = courses[index]);
+    nodeMeta = courses[index].meta || [];
     // 边的方向是「前置 → 后续」，流光沿这个方向移动
     edges = concepts.flatMap((node, to) => node[3].map(from => [from, to]));
     adjacency = concepts.map(() => new Set());

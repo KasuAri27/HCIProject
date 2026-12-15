@@ -82,10 +82,23 @@
         <div class="pdf-view" id="pdf-view" hidden>
           <div class="pdf-shell">
             <div class="pdf-stage">
-              <div class="pdf-viewer-container" id="pdf-viewer-container" tabindex="0" role="region" aria-label="PDF 阅读区" aria-description="左键放大，右键缩小；也可用加号、减号缩放，数字 0 恢复适应宽度">
+              <div class="pdf-viewer-container" id="pdf-viewer-container" tabindex="0" role="region" aria-label="PDF 阅读区" aria-description="按住 Ctrl 配合滚轮或使用底部控制条缩放；也可用加号、减号缩放，数字 0 恢复适应宽度">
                 <div class="pdfViewer" id="pdf-viewer"></div>
               </div>
               <output class="pdf-page-indicator" id="pdf-page-status" aria-label="当前页码" hidden>1 / 1</output>
+              <div class="pdf-mini-controls" id="pdf-mini-controls" role="toolbar" aria-label="PDF 缩放与翻页" hidden>
+                <label class="pdf-page-jump">
+                  <input id="pdf-page-input" type="number" min="1" value="1" aria-label="跳转到页码">
+                  <span id="pdf-page-total">/ 1</span>
+                </label>
+                <span class="pdf-controls-sep" aria-hidden="true"></span>
+                <button type="button" id="pdf-zoom-out" class="pdf-ctrl-btn" title="缩小 (-)" aria-label="缩小">−</button>
+                <button type="button" id="pdf-zoom-reset" class="pdf-ctrl-btn pdf-ctrl-scale" title="适应宽度 (0)" aria-label="恢复适应宽度">100%</button>
+                <button type="button" id="pdf-zoom-in" class="pdf-ctrl-btn" title="放大 (+)" aria-label="放大">+</button>
+                <span class="pdf-controls-sep" aria-hidden="true"></span>
+                <button type="button" id="pdf-ask-page" class="pdf-ctrl-btn pdf-ctrl-text" title="发送当前整页画面给 AI" aria-label="问本页画面">问本页</button>
+                <button type="button" id="pdf-ask-region" class="pdf-ctrl-btn pdf-ctrl-text" title="在页面上拖出红框，发整页标注图给 AI" aria-label="框选页面区域提问" aria-pressed="false">框选</button>
+              </div>
               <div class="pdf-loading" id="pdf-loading" hidden>正在加载 PDF…</div>
             </div>
           </div>
@@ -133,6 +146,9 @@
           <button type="button" class="bubble-close" id="select-bubble-close" title="关闭" aria-label="关闭">×</button>
         </div>
         <blockquote class="bubble-quote" id="select-bubble-quote"></blockquote>
+        <div class="bubble-image-wrap" id="select-bubble-image-wrap" hidden>
+          <img id="select-bubble-image" alt="当前页面截图预览">
+        </div>
         <div class="bubble-modes">
           <button type="button" id="btn-mode-explain" class="btn btn-small">解释</button>
           <button type="button" id="btn-mode-example" class="btn btn-small">举例</button>
@@ -165,7 +181,10 @@
         <div class="composer">
           <div class="workspace-chat-context" id="workspace-chat-context" hidden></div>
           <textarea id="chat-input" rows="2" spellcheck="false" placeholder="有疑惑？" aria-label="有疑惑？"></textarea>
-          <button type="button" id="btn-chat-send" class="btn btn-primary" disabled>发送</button>
+          <div class="composer-actions">
+            <button type="button" id="btn-chat-stop" class="btn btn-quiet" hidden>停止</button>
+            <button type="button" id="btn-chat-send" class="btn btn-primary" disabled>发送</button>
+          </div>
         </div>
       </section>
 
