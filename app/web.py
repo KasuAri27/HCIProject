@@ -6,9 +6,12 @@
 """
 
 import base64
+from collections import deque
 import json
 import mimetypes
+import os
 import threading
+import time
 from io import BytesIO
 from pathlib import Path
 
@@ -28,6 +31,7 @@ from . import (
     progress,
     render,
     search,
+    sky,
     source,
     store,
     tutor,
@@ -39,6 +43,63 @@ app.config["MAX_CONTENT_LENGTH"] = config.MAX_UPLOAD_MB * 1024 * 1024
 
 _db_lock = threading.Lock()
 _db_ready_path = ""
+_rate_lock = threading.Lock()
+_ai_request_times: deque[float] = deque()
+
+# 演示/公网模式下受限的 AI 调用入口，防止被脚本刷爆 API 额度。
+_AI_RATE_PATHS = frozenset({
+    "/api/chat",
+    "/api/chat/spot",
+    "/api/ask",
+    "/api/notes/draft",
+    "/api/notes/suggest",
+    "/api/selection/action",
+    "/api/exercise",
+    "/api/exercise/submit",
+    "/api/prereq",
+    "/api/understanding",
+})
+
+
+def _settings_locked() -> bool:
+    """开启 LEARN_LOCK_SETTINGS=1 时锁定公网修改 API 配置与清空学习数据。"""
+    return (os.environ.get("LEARN_LOCK_SETTINGS") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _ai_rate_limit() -> int:
+    """每分钟允许的 AI 请求上限；未设置时，锁定模式默认 20 次/分，本地默认 0（不限）。"""
+    raw = (os.environ.get("LEARN_AI_RATE_LIMIT") or "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            return 20 if _settings_locked() else 0
+    return 20 if _settings_locked() else 0
+
+
+@app.before_request
+def _enforce_deploy_guards():
+    """公网调研模式保护：阻止篡改 API 配置或清空全站数据，并对 AI 路由施加基础限流。"""
+    path = request.path
+    if _settings_locked() and request.method not in ("GET", "HEAD", "OPTIONS"):
+        if (
+            path == "/api/config"
+            or path == "/api/providers"
+            or path.startswith("/api/providers/")
+            or path == "/api/active-model"
+            or path == "/api/reset"
+        ):
+            return jsonify({"error": "当前演示环境已锁定 API 配置与数据重置"}), 403
+    limit = _ai_rate_limit()
+    if limit > 0 and request.method == "POST" and path in _AI_RATE_PATHS:
+        now = time.monotonic()
+        with _rate_lock:
+            while _ai_request_times and now - _ai_request_times[0] >= 60.0:
+                _ai_request_times.popleft()
+            if len(_ai_request_times) >= limit:
+                return jsonify({"error": "AI 请求过于频繁，请稍候片刻再试"}), 429
+            _ai_request_times.append(now)
+    return None
 
 
 def _ensure_db() -> None:
@@ -68,8 +129,14 @@ def index():
 
 @app.get("/sky")
 def sky_page():
-    # 知识星空页：首版只渲染前端内置的样例星空，不读取数据库，也没有图数据接口。
+    """知识星空页：优先从 /api/sky 读取真实课程与章节图谱，空库时前端回退内置样例。"""
     return render_template("sky.html")
+
+
+@app.get("/api/sky")
+def api_sky():
+    """只读返回由本地课程、章节与学习记录自动生成的知识星空数据。"""
+    return jsonify(sky.build_sky_data())
 
 
 @app.get("/tools")
@@ -190,6 +257,7 @@ def _session_payload() -> dict:
         "last_submission": last,
         "overview": store.overview(),
         "llm_configured": api_config.is_configured(),
+        "settings_locked": _settings_locked(),
         "active_jobs": store.list_jobs(active_only=True),
         "library": source.library_status(),
     }
@@ -655,6 +723,7 @@ def api_chat_post():
                 parsed["quote"],
                 parsed["block_id"],
                 parsed.get("thread_id"),
+                parsed.get("image_data_url", ""),
             )
         )
     try:
@@ -665,6 +734,7 @@ def api_chat_post():
             parsed["quote"],
             parsed["block_id"],
             parsed.get("thread_id"),
+            parsed.get("image_data_url", ""),
         )
     except (ValueError, llm.LLMError) as exc:
         return _llm_error(exc)
@@ -684,6 +754,7 @@ def api_chat_spot():
             parsed["quote"],
             parsed["block_id"],
             parsed.get("thread_id"),
+            parsed.get("image_data_url", ""),
         )
     except (ValueError, llm.LLMError) as exc:
         return _llm_error(exc)
@@ -1147,12 +1218,16 @@ def api_profile_avatar():
 
 @app.route("/api/config", methods=["GET"])
 def api_config_get():
-    return jsonify(api_config.public())
+    data = api_config.public()
+    data["settings_locked"] = _settings_locked()
+    return jsonify(data)
 
 
 @app.route("/api/providers")
 def api_providers():
-    return jsonify(api_config.public_state())
+    data = api_config.public_state()
+    data["settings_locked"] = _settings_locked()
+    return jsonify(data)
 
 
 @app.route("/api/providers", methods=["POST"])

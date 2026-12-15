@@ -41,7 +41,71 @@ const ui = () => ({
   zoomOut: document.getElementById("pdf-zoom-out"),
   zoomReset: document.getElementById("pdf-zoom-reset"),
   zoomIn: document.getElementById("pdf-zoom-in"),
+  askPage: document.getElementById("pdf-ask-page"),
+  askRegion: document.getElementById("pdf-ask-region"),
 });
+
+let regionMode = false;
+let regionBoxEl = null;
+
+function setRegionMode(active) {
+  regionMode = Boolean(active);
+  const el = ui();
+  if (el.askRegion) {
+    el.askRegion.setAttribute("aria-pressed", String(regionMode));
+    el.askRegion.classList.toggle("is-active", regionMode);
+  }
+  if (el.container) {
+    el.container.classList.toggle("is-region-select", regionMode);
+  }
+  if (!regionMode && regionBoxEl) {
+    regionBoxEl.remove();
+    regionBoxEl = null;
+  }
+}
+
+/**
+ * 截取指定 PDF 页的完整画面；如传入框选归一化坐标 boxRatio，
+ * 会在完整页面上绘制醒目红框，保证 AI 同时看到整页上下文与用户指代的区域。
+ */
+export function capturePageImage(pageNumber, boxRatio = null) {
+  const el = ui();
+  if (!el.viewer || !currentPdf) return "";
+  const pageNum = Number(pageNumber) || viewer?.currentPageNumber || 1;
+  const pageEl =
+    el.viewer.querySelector(`.page[data-page-number="${pageNum}"]`) ||
+    el.viewer.querySelector(".page");
+  const srcCanvas = pageEl?.querySelector("canvas");
+  if (!srcCanvas || !srcCanvas.width || !srcCanvas.height) return "";
+
+  const maxSide = 1440;
+  const scale = Math.min(1, maxSide / Math.max(srcCanvas.width, srcCanvas.height));
+  const outW = Math.max(1, Math.round(srcCanvas.width * scale));
+  const outH = Math.max(1, Math.round(srcCanvas.height * scale));
+  const offscreen = document.createElement("canvas");
+  offscreen.width = outW;
+  offscreen.height = outH;
+  const ctx = offscreen.getContext("2d");
+  if (!ctx) return "";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, outW, outH);
+  ctx.drawImage(srcCanvas, 0, 0, outW, outH);
+
+  if (boxRatio && boxRatio.w > 0.01 && boxRatio.h > 0.01) {
+    const rx = Math.round(boxRatio.x * outW);
+    const ry = Math.round(boxRatio.y * outH);
+    const rw = Math.round(boxRatio.w * outW);
+    const rh = Math.round(boxRatio.h * outH);
+    ctx.save();
+    ctx.fillStyle = "rgba(239, 68, 68, 0.14)";
+    ctx.fillRect(rx, ry, rw, rh);
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = Math.max(3, Math.round(Math.min(outW, outH) * 0.0045));
+    ctx.strokeRect(rx, ry, rw, rh);
+    ctx.restore();
+  }
+  return offscreen.toDataURL("image/jpeg", 0.85);
+}
 
 function updatePageStatus() {
   const el = ui();
@@ -97,6 +161,75 @@ function bindReader() {
   el.zoomIn?.addEventListener("click", () => zoom(1.15));
   el.zoomOut?.addEventListener("click", () => zoom(1 / 1.15));
   el.zoomReset?.addEventListener("click", () => fitWidth());
+  el.askPage?.addEventListener("click", () => {
+    const page = viewer?.currentPageNumber || 1;
+    const imageDataUrl = capturePageImage(page);
+    if (!imageDataUrl) return;
+    setRegionMode(false);
+    window.dispatchEvent(new CustomEvent("learning:pdf-capture", { detail: { page, imageDataUrl, mode: "page" } }));
+  });
+  el.askRegion?.addEventListener("click", () => setRegionMode(!regionMode));
+
+  // 单次框选模式：在某页上拖出红框后，导出带红框标记的完整该页画面给 AI。
+  let dragState = null;
+  el.container.addEventListener("pointerdown", (event) => {
+    if (!regionMode || event.button !== 0) return;
+    const pageEl = event.target.closest(".page");
+    if (!pageEl) return;
+    event.preventDefault();
+    const rect = pageEl.getBoundingClientRect();
+    dragState = {
+      pageEl,
+      page: Number(pageEl.dataset.pageNumber) || viewer?.currentPageNumber || 1,
+      rect,
+      startX: event.clientX,
+      startY: event.clientY,
+    };
+    if (regionBoxEl) regionBoxEl.remove();
+    regionBoxEl = document.createElement("div");
+    regionBoxEl.className = "pdf-region-box";
+    pageEl.appendChild(regionBoxEl);
+    el.container.setPointerCapture(event.pointerId);
+  });
+  el.container.addEventListener("pointermove", (event) => {
+    if (!dragState || !regionBoxEl) return;
+    const { rect, startX, startY } = dragState;
+    const x1 = Math.max(0, Math.min(rect.width, startX - rect.left));
+    const y1 = Math.max(0, Math.min(rect.height, startY - rect.top));
+    const x2 = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
+    const y2 = Math.max(0, Math.min(rect.height, event.clientY - rect.top));
+    regionBoxEl.style.left = `${Math.min(x1, x2)}px`;
+    regionBoxEl.style.top = `${Math.min(y1, y2)}px`;
+    regionBoxEl.style.width = `${Math.abs(x2 - x1)}px`;
+    regionBoxEl.style.height = `${Math.abs(y2 - y1)}px`;
+  });
+  el.container.addEventListener("pointerup", (event) => {
+    if (!dragState) return;
+    const state = dragState;
+    dragState = null;
+    const { rect, startX, startY, page } = state;
+    const x1 = Math.max(0, Math.min(rect.width, startX - rect.left));
+    const y1 = Math.max(0, Math.min(rect.height, startY - rect.top));
+    const x2 = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
+    const y2 = Math.max(0, Math.min(rect.height, event.clientY - rect.top));
+    const w = Math.abs(x2 - x1);
+    const h = Math.abs(y2 - y1);
+    setRegionMode(false);
+    // 拖拽太小则视为取消，大于 16px 则导出带红框的完整页截图。
+    if (w < 16 || h < 16 || !rect.width || !rect.height) return;
+    const imageDataUrl = capturePageImage(page, {
+      x: Math.min(x1, x2) / rect.width,
+      y: Math.min(y1, y2) / rect.height,
+      w: w / rect.width,
+      h: h / rect.height,
+    });
+    if (imageDataUrl) {
+      window.dispatchEvent(new CustomEvent("learning:pdf-capture", { detail: { page, imageDataUrl, mode: "region" } }));
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && regionMode) setRegionMode(false);
+  });
   const commitPageInput = () => {
     if (!el.pageInput || !currentPdf) return;
     const raw = Number.parseInt(el.pageInput.value, 10);

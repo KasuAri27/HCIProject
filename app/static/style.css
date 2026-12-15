@@ -2619,3 +2619,26 @@ body.rail-right-closed #gutter-right {
   color: var(--danger, #b42318);
   font-size: 13px;
 }
+.pdf-ctrl-text { padding: 0 9px; white-space: nowrap; }
+.pdf-ctrl-btn.is-active { background: var(--accent); color: #fff; }
+.pdf-viewer-container.is-region-select { cursor: crosshair; user-select: none; }
+.pdf-region-box {
+  position: absolute;
+  z-index: 9;
+  border: 2px dashed #ef4444;
+  background: rgba(239, 68, 68, 0.14);
+  pointer-events: none;
+}
+.bubble-image-wrap {
+  margin: 6px 0 8px;
+  border: 1px solid var(--rule-soft);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+.bubble-image-wrap img {
+  display: block;
+  width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+}

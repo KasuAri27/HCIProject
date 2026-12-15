@@ -1,0 +1,28 @@
+# 3 位受试者独立隔离入口：u1 / u2 / u3
+# 例如 GCP 外部 IP 为 34.80.1.2 时，DOMAIN_SUFFIX 填 34.80.1.2.nip.io
+# 即可自动签发 HTTPS 证书并获得：
+#   https://u1.34.80.1.2.nip.io
+#   https://u2.34.80.1.2.nip.io
+#   https://u3.34.80.1.2.nip.io
+
+(protected_proxy) {
+	basic_auth {
+		{$DEMO_USER} {$DEMO_PASS_HASH}
+	}
+	reverse_proxy {args[0]} {
+		# 禁用缓冲，确保 SSE 流式输出逐字实时送达浏览器
+		flush_interval -1
+	}
+}
+
+u1.{$DOMAIN_SUFFIX} {
+	import protected_proxy app-u1:5000
+}
+
+u2.{$DOMAIN_SUFFIX} {
+	import protected_proxy app-u2:5000
+}
+
+u3.{$DOMAIN_SUFFIX} {
+	import protected_proxy app-u3:5000
+}

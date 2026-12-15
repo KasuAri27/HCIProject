@@ -130,6 +130,8 @@ const docBody = $("doc-body");
 const bubble = $("select-bubble");
 const bubbleClose = $("select-bubble-close");
 const bubbleQuote = $("select-bubble-quote");
+const bubbleImageWrap = $("select-bubble-image-wrap");
+const bubbleImage = $("select-bubble-image");
 const bubbleInput = $("select-bubble-input");
 const bubbleAnswer = $("select-bubble-answer");
 const btnSpotAsk = $("btn-spot-ask");
@@ -1174,10 +1176,24 @@ async function loadPage() {
     renderJobStrip();
     updateLlmStatus();
 
-    selectedDocId = session.selected_document ? session.selected_document.id : "";
+    const urlParams = new URLSearchParams(window.location.search);
+    const requestedDoc = (urlParams.get("doc") || "").trim();
+    const requestedBlock = (urlParams.get("block") || "").trim();
+    if (requestedDoc || requestedBlock) {
+      urlParams.delete("doc");
+      urlParams.delete("block");
+      const cleanQuery = urlParams.toString();
+      history.replaceState(null, "", window.location.pathname + (cleanQuery ? `?${cleanQuery}` : "") + window.location.hash);
+    }
+
+    const validRequestedDoc = requestedDoc && documents.some((d) => d.id === requestedDoc) ? requestedDoc : "";
+    selectedDocId = validRequestedDoc || (session.selected_document ? session.selected_document.id : "");
     if (selectedDocId) {
       currentDoc = documents.find((d) => d.id === selectedDocId) || session.selected_document;
-      await loadDocument(selectedDocId, { markOpen: false });
+      await loadDocument(selectedDocId, { markOpen: Boolean(validRequestedDoc) });
+      if (validRequestedDoc && requestedBlock) {
+        await focusBlock(requestedBlock, validRequestedDoc);
+      }
     } else {
       showEmpty();
     }
@@ -1608,6 +1624,8 @@ function closeBubble(force = false) {
   bubbleAnswer.hidden = true;
   bubbleAnswer.innerHTML = "";
   bubbleInput.value = "";
+  if (bubbleImageWrap) bubbleImageWrap.hidden = true;
+  if (bubbleImage) bubbleImage.removeAttribute("src");
   selection = null;
   resetCheckUi();
   scheduleChatSuggestions();
@@ -1615,7 +1633,23 @@ function closeBubble(force = false) {
 
 function openBubble(info) {
   selection = info;
-  bubbleQuote.textContent = info.quote.length > 260 ? `${info.quote.slice(0, 260)}…` : info.quote;
+  const quoteText = info.quote || "";
+  if (quoteText) {
+    bubbleQuote.hidden = false;
+    bubbleQuote.textContent = quoteText.length > 260 ? `${quoteText.slice(0, 260)}…` : quoteText;
+  } else {
+    bubbleQuote.hidden = false;
+    bubbleQuote.textContent = info.locator || "当前页面画面";
+  }
+  if (bubbleImageWrap && bubbleImage) {
+    if (info.imageDataUrl) {
+      bubbleImage.src = info.imageDataUrl;
+      bubbleImageWrap.hidden = false;
+    } else {
+      bubbleImageWrap.hidden = true;
+      bubbleImage.removeAttribute("src");
+    }
+  }
   bubbleInput.value = "";
   bubbleAnswer.hidden = true;
   bubbleAnswer.innerHTML = "";
@@ -1682,6 +1716,56 @@ docBody.addEventListener("mouseup", () => {
   setTimeout(onTextSelection, 0);
 });
 docBody.addEventListener("click", onBlockClick);
+
+function findBlockForPdfPage(pageNum, quote = "") {
+  const candidates = (currentBlocks || []).filter((item) => {
+    const loc = item.locator || {};
+    return Number(loc.page || loc.slide || 0) === Number(pageNum);
+  });
+  if (!candidates.length) return "";
+  const needle = (quote || "").trim().slice(0, 24);
+  if (needle) {
+    const hit = candidates.find((item) => (item.text || "").includes(needle));
+    if (hit) return hit.id;
+  }
+  return candidates[0].id || "";
+}
+
+// PDF / DOCX / PPTX（PDF.js 文字层）划选文字直接呼出划段提问气泡。
+const pdfViewerContainerEl = $("pdf-viewer-container");
+pdfViewerContainerEl?.addEventListener("mouseup", () => {
+  setTimeout(() => {
+    if (currentViewMode !== "pdf") return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    if (!pdfViewerContainerEl.contains(range.commonAncestorContainer)) return;
+    const quote = sel.toString().trim();
+    if (!quote) return;
+    const anchorEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const pageEl = anchorEl?.closest?.(".page");
+    const pageNum = Number(pageEl?.dataset?.pageNumber || pdfReadingPage || 1);
+    openBubble({
+      quote,
+      blockId: findBlockForPdfPage(pageNum, quote),
+      locator: `第 ${pageNum} 页`,
+    });
+  }, 0);
+});
+
+// 接收「问本页」或「框选」生成的完整页截图，打开气泡并附带视觉预览。
+window.addEventListener("learning:pdf-capture", (event) => {
+  const detail = event.detail || {};
+  if (!detail.imageDataUrl) return;
+  const pageNum = Number(detail.page || pdfReadingPage || 1);
+  openBubble({
+    quote: "",
+    blockId: findBlockForPdfPage(pageNum),
+    locator: detail.mode === "region" ? `第 ${pageNum} 页（已红框标出提问区域）` : `第 ${pageNum} 页完整画面`,
+    imageDataUrl: detail.imageDataUrl,
+  });
+  bubbleInput.focus();
+});
 
 bubbleClose.addEventListener("click", () => closeBubble(true));
 document.addEventListener("mousedown", (e) => {
@@ -1896,19 +1980,19 @@ async function loadChat(docId) {
   renderChat(); updateWorkspaceDocument(); scheduleChatSuggestions();
 }
 
-async function sendChat(question, quote) {
+async function sendChat(question, quote, imageDataUrl = "") {
   if (chatSending) return;
   if (!ready()) {
     showToast(currentDocId() ? "资料还没解析完成" : "先打开一份资料，再提问");
     return;
   }
   const q = (question || "").trim();
-  if (!q && !quote) {
+  if (!q && !quote && !imageDataUrl) {
     showToast("先写一句问题，或在正文里划选一段");
     return;
   }
   if (!llmConfigured()) {
-    chatMessages.push({ role: "user", content: q || "讲这段", quote: quote || "" });
+    chatMessages.push({ role: "user", content: q || (imageDataUrl ? "请讲解这张页面截图" : "讲这段"), quote: quote || "" });
     chatMessages.push({
       role: "assistant",
       content: "请先在设置中配置 API Key；阅读和笔记不受影响。",
@@ -1940,7 +2024,8 @@ async function sendChat(question, quote) {
   chatSuggestionsEl.setAttribute("aria-busy", "false");
   updateLlmStatus();
   const baseCount = chatMessages.length;
-  const optimisticUser = { role: "user", content: q || "讲这段", quote: quote || "" };
+  const fallbackQuestion = imageDataUrl ? "请结合当前页面截图讲解重点内容" : "讲这段";
+  const optimisticUser = { role: "user", content: q || fallbackQuestion, quote: quote || "" };
   const streamingMsg = {
     role: "assistant",
     content: "",
@@ -1956,9 +2041,10 @@ async function sendChat(question, quote) {
         doc_id: sendingDocId,
         ...(sendingThreadId ? { thread_id: sendingThreadId } : {}),
         title: currentDoc ? currentDoc.title : undefined,
-        question: q || "讲这段",
+        question: q || fallbackQuestion,
         quote: quote || undefined,
-        block_id: quote ? (selection && selection.blockId) || undefined : undefined,
+        image_data_url: imageDataUrl || undefined,
+        block_id: (quote || imageDataUrl) ? (selection && selection.blockId) || undefined : undefined,
         stream: true,
       },
       {
@@ -2045,8 +2131,9 @@ async function spotAsk() {
       doc_id: currentDocId(),
       ...(activeThreadId ? { thread_id: activeThreadId } : {}),
       title: currentDoc ? currentDoc.title : undefined,
-      question: bubbleInput.value.trim() || "讲这段",
-      quote: selection.quote,
+      question: bubbleInput.value.trim() || (selection.imageDataUrl ? "请讲解这张页面截图" : "讲这段"),
+      quote: selection.quote || "",
+      image_data_url: selection.imageDataUrl || undefined,
       block_id: selection.blockId || undefined,
     });
     setMarkdownHtml(bubbleAnswer, data.reply || "");
@@ -2063,7 +2150,7 @@ async function spotAsk() {
 
 async function throwToChat() {
   if (!selection) return showToast("先划一段原文");
-  await sendChat(bubbleInput.value, selection.quote);
+  await sendChat(bubbleInput.value, selection.quote || "", selection.imageDataUrl || "");
   if (chatMessages.length) closeBubble(true);
 }
 
@@ -2494,6 +2581,16 @@ function updateLlmStatus() {
   btnChatSend.disabled = !canAI || chatSending;
   if (btnChatStop) btnChatStop.hidden = !chatSending;
   chatSuggestionsEl.querySelectorAll("button").forEach((button) => { button.disabled = chatSending; });
+  // 公网调研锁定模式：禁用设置弹窗内的 API 写操作与学习数据清空按钮。
+  const locked = Boolean(session && session.settings_locked);
+  const apiPanel = $("settings-api");
+  if (apiPanel) {
+    apiPanel.querySelectorAll("input, button, select, textarea").forEach((el) => {
+      if (locked) el.disabled = true;
+    });
+  }
+  const resetBtn = $("btn-settings-reset");
+  if (resetBtn && locked) resetBtn.disabled = true;
 }
 
 // ------------------------------------------------------------
