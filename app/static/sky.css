@@ -121,12 +121,30 @@
   #knowledge-sky .ks-progress {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
+  #knowledge-sky .ks-node-action {
+    position: absolute; z-index: 3; right: 16px; bottom: 16px;
+    display: inline-flex; align-items: center; gap: 6px;
+    max-width: min(320px, calc(100% - 140px));
+    padding: 6px 14px; border-radius: 999px;
+    color: #f6dfb0; text-decoration: none; font-size: 12.5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    background: rgba(8, 18, 30, 0.72);
+    border: 1px solid rgba(216, 184, 122, 0.42);
+    backdrop-filter: blur(8px);
+    transition: border-color 0.2s, background 0.2s;
+  }
+  #knowledge-sky .ks-node-action:hover {
+    border-color: rgba(216, 184, 122, 0.8);
+    background: rgba(18, 34, 52, 0.85);
+  }
+  #knowledge-sky .ks-node-action:focus-visible { outline: 2px solid var(--ks-brass); outline-offset: 2px; }
   #knowledge-sky .ks-error { position: absolute; z-index: 4; inset: 50% 0 auto; text-align: center; color: var(--ks-muted); }
 
   /* 窄容器：标题与图例收紧边距 */
   @container (max-width: 560px) {
     #knowledge-sky .ks-header { left: 16px; top: 14px; }
     #knowledge-sky .ks-legend { left: 16px; bottom: 14px; }
+    #knowledge-sky .ks-node-action { right: 12px; bottom: 12px; padding: 5px 10px; font-size: 12px; }
     #knowledge-sky h2 { font-size: 17px; }
   }
   @media (pointer: coarse) {
