@@ -353,6 +353,14 @@ async function consumeSse(url, payload, { signal, onStage, onDelta, onDone } = {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `请求失败 (${res.status})`);
   }
+  const contentType = (res.headers.get("content-type") || "").toLowerCase();
+  // 兼容非流式 JSON 响应（如旧代理或测试拦截）。
+  if (contentType.includes("application/json")) {
+    const json = await res.json();
+    if (json.error) throw new Error(json.error);
+    if (onDone) onDone(json);
+    return json;
+  }
   const reader = res.body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
@@ -2589,7 +2597,7 @@ function updateLlmStatus() {
       if (locked) el.disabled = true;
     });
   }
-  const resetBtn = $("btn-settings-reset");
+  const resetBtn = document.querySelector("#settings-data .pbtn-danger");
   if (resetBtn && locked) resetBtn.disabled = true;
 }
 
