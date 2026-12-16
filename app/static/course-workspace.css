@@ -87,14 +87,31 @@ body { background: var(--page); }
 .course-empty { padding: 8px 13px 2px 23px; font: 11px/1.8 var(--font-ui); color: var(--ink-3); }
 .rail-left .library-import-row { min-height: 35px; margin-bottom: 12px; padding: 8px 10px; font-size: 12px; background: transparent; color: var(--accent); border: 1px dashed #cbd8dc; border-radius: 6px; }
 .library-import-row .library-drop-hint { display: none; }
+.doc-more { flex: 0 0 auto; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; margin-left: 2px; color: var(--ink-3); background: transparent; border: 0; border-radius: 5px; cursor: pointer; opacity: 0; transition: opacity 0.14s ease, color 0.14s ease, background 0.14s ease; }
+.course-heading:hover .doc-more,
+.course-heading:focus-within .doc-more,
+.course-file:hover .doc-more,
+.course-file:focus-within .doc-more,
+.file:hover .doc-more,
+.file:focus-within .doc-more,
+.doc-more:focus-visible { opacity: 1; }
+.doc-more:hover { color: var(--ink); background: var(--panel-2); }
+.doc-more svg { width: 15px; height: 15px; fill: currentColor; }
+.doc-menu { position: fixed; z-index: 80; min-width: 128px; padding: 4px; background: #fff; border: 1px solid var(--rule); border-radius: 8px; box-shadow: 0 12px 34px #1b253029; }
+.doc-menu-item { display: block; width: 100%; padding: 7px 10px; font: 12px var(--font-ui); text-align: left; color: var(--ink); background: transparent; border: 0; border-radius: 5px; cursor: pointer; }
+.doc-menu-item:hover { background: var(--panel-2); }
+.doc-menu-item.is-danger { color: var(--danger); }
+.doc-menu-item.is-danger:hover { background: #fdecea; }
 .workspace-course-dialog { width: min(410px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); padding: 0; color: var(--ink); background: #fff; border: 1px solid var(--rule); border-radius: 12px; box-shadow: 0 20px 70px #1b253033; }
 .workspace-course-dialog::backdrop { background: #1b253052; }
 .workspace-course-dialog header { display: flex; justify-content: space-between; align-items: center; padding: 18px 21px; border-bottom: 1px solid var(--rule); }
 .workspace-course-dialog h2 { font: 600 15px var(--font-ui); margin: 0; }
 .workspace-course-dialog form { padding: 22px; }
 .workspace-course-dialog label { display: block; font-size: 12px; margin-bottom: 9px; }
-.workspace-course-dialog input { width: 100%; height: 39px; padding: 0 11px; font: 13px var(--font-ui); border: 1px solid #ccd5dd; border-radius: 6px; }
-.workspace-form-actions { margin-top: 24px; display: flex; justify-content: flex-end; }
+.workspace-course-dialog input { width: 100%; height: 39px; padding: 0 11px; font: 13px var(--font-ui); color: var(--ink); background: #fff; color-scheme: light; border: 1px solid #ccd5dd; border-radius: 6px; }
+.workspace-course-dialog select { width: 100%; height: 39px; padding: 0 9px; font: 13px var(--font-ui); color: var(--ink); background: #fff; color-scheme: light; border: 1px solid #ccd5dd; border-radius: 6px; }
+.workspace-course-dialog select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.workspace-form-actions { margin-top: 24px; display: flex; justify-content: flex-end; gap: 8px; }
 .workspace-form-error { color: var(--danger); font: 12px/1.6 var(--font-ui); margin-top: 9px; }
 .workspace-coming-soon { padding: 22px; font: 13px/1.9 var(--font-ui); color: var(--ink-2); }
 .course-heading button:focus-visible, .workspace-thread:focus-visible, .workspace-nav :is(button, a):focus-visible, .workspace-notes-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

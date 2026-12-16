@@ -1330,10 +1330,19 @@ def reset_learning() -> None:
         conn.execute("DELETE FROM app_state WHERE key GLOB 'selected_thread:*'")
 
 
-def delete_document(doc_id: str) -> None:
-    """只删除数据库记录，不删除原始文件。"""
+def delete_document(doc_id: str) -> bool:
+    """删除文档及其级联学习记录（不删除磁盘原文件）；不存在时返回 False。"""
     with _conn() as conn:
+        exists = conn.execute("SELECT 1 FROM documents WHERE id = ?", (doc_id,)).fetchone()
+        if exists is None:
+            return False
+        conn.execute(
+            "DELETE FROM app_state WHERE key = 'selected_document_id' AND value = ?",
+            (doc_id,),
+        )
+        conn.execute("DELETE FROM app_state WHERE key = ?", (f"selected_thread:{doc_id}",))
         conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+    return True
 
 
 
@@ -1433,6 +1442,21 @@ def link_course_document(course_id: str, doc_id: str) -> None:
         conn.execute("INSERT OR IGNORE INTO course_documents VALUES (?, ?)", (course_id, doc_id))
 
 
+def set_document_course(doc_id: str, course_id: str) -> None:
+    """把资料迁移到指定课程；course_id 为空时移入「未分组资料」。
+
+    先解除该资料与所有既有课程的关联，再建立新关联，避免同一资料同时出现在多门课程下。
+    """
+    if get_document(doc_id) is None:
+        raise ValueError("资料不存在")
+    if course_id and get_course(course_id) is None:
+        raise ValueError("课程不存在")
+    with _conn() as conn:
+        conn.execute("DELETE FROM course_documents WHERE document_id = ?", (doc_id,))
+        if course_id:
+            conn.execute("INSERT OR IGNORE INTO course_documents VALUES (?, ?)", (course_id, doc_id))
+
+
 def list_threads(doc_id: Optional[str] = None) -> list[dict]:
     with _conn() as conn:
         sql = ("SELECT t.*, COUNT(m.id) AS message_count FROM chat_threads t "
@@ -1472,3 +1496,11 @@ def selected_thread(doc_id: str) -> Optional[str]:
 def select_thread(doc_id: str, thread_id: str) -> None:
     resolve_thread(doc_id, thread_id)
     set_state("selected_thread:" + doc_id, thread_id)
+
+
+
+def delete_course(course_id: str) -> bool:
+    """删除课程本身并解除关联，课程下文档保留在未分组资料中。"""
+    with _conn() as conn:
+        cur = conn.execute("DELETE FROM courses WHERE id = ?", (course_id,))
+    return cur.rowcount > 0

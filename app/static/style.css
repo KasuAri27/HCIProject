@@ -13,6 +13,7 @@
    ========================================================================== */
 
 :root {
+  color-scheme: light;
   /* 颜色：冷纸 + 靛墨 + 青版 */
   --desk: #e9edf1;
   --page: #ffffff;
@@ -1913,6 +1914,7 @@ mark.hl-flash {
 
 /* ---------- 第三阶段：AI 引用、理解检查、阅读设置 ---------- */
 :root {
+  color-scheme: light;
   --read-font-size: 17px;
   --read-line-height: 1.85;
 }
@@ -2549,6 +2551,7 @@ body.rail-right-closed #gutter-right {
   align-items: center;
   gap: 4px;
   padding: 0 4px;
+  white-space: nowrap;
 }
 .pdf-page-jump input {
   width: 38px;
@@ -2583,6 +2586,18 @@ body.rail-right-closed #gutter-right {
 .pdf-ctrl-btn:focus-visible,
 .pdf-page-jump input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pdf-ctrl-scale { min-width: 48px; }
+.pdf-zoom-jump input {
+  width: 56px;
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: inherit;
+  text-align: center;
+}
+.pdf-zoom-jump input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .composer-actions {
   display: inline-flex;
   align-items: center;
@@ -2641,4 +2656,169 @@ body.rail-right-closed #gutter-right {
   width: 100%;
   max-height: 180px;
   object-fit: contain;
+}
+
+/* ---------- 选区/框选旁悬浮气泡与边栏批注标记 ---------- */
+.inline-popover,
+.annotation-popover {
+  position: fixed;
+  z-index: 90;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(27, 37, 48, 0.16);
+}
+.inline-popover {
+  min-width: 204px;
+  max-width: 300px;
+  padding: 5px;
+}
+.inline-popover-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.inline-pop-btn {
+  flex: 1 1 auto;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font: 500 12.5px var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.inline-pop-btn:hover { background: var(--accent-wash); color: var(--accent-2); }
+.inline-annotate-box {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--rule-soft);
+  display: grid;
+  gap: 6px;
+}
+.inline-annotate-box textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font: 12.5px/1.5 var(--font-ui);
+  resize: vertical;
+}
+.inline-annotate-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.doc-block.has-margin-note { position: relative; }
+.margin-note-pin {
+  position: absolute;
+  top: 4px;
+  right: -28px;
+  z-index: 4;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid #d97706;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font: 600 11px/18px var(--font-ui);
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(146, 64, 14, 0.16);
+}
+.margin-note-pin:hover { background: #fde68a; }
+.margin-note-pin-pdf {
+  top: 12px;
+  right: 10px;
+  z-index: 8;
+}
+.annotation-popover {
+  width: min(320px, calc(100vw - 24px));
+  max-height: 360px;
+  display: flex;
+  flex-direction: column;
+}
+.annotation-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--rule-soft);
+  font: 600 13px var(--font-ui);
+}
+.annotation-popover-list {
+  overflow: auto;
+  padding: 10px 12px;
+  display: grid;
+  gap: 10px;
+}
+.annotation-card {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+.annotation-card:last-child { padding-bottom: 0; border-bottom: 0; }
+.annotation-card-quote {
+  margin: 0 0 5px;
+  padding-left: 8px;
+  border-left: 2px solid #f59e0b;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.annotation-card-note {
+  margin: 0 0 6px;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.annotation-card-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---------- 对话输入框内嵌引用卡片（类 Antigravity 风格） ---------- */
+.chat-quote-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--accent);
+  border-radius: 7px;
+  background: var(--panel);
+  font: 12px/1.45 var(--font-ui);
+}
+.chat-quote-thumb {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  border-radius: 4px;
+  border: 1px solid var(--rule-soft);
+  object-fit: cover;
+  background: #fff;
+}
+.chat-quote-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.chat-quote-meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-2);
+}
+.chat-quote-text {
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
 }
