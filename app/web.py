@@ -471,6 +471,17 @@ def api_document_open(doc_id: str):
     )
 
 
+@app.route("/api/documents/<doc_id>", methods=["DELETE"])
+def api_document_delete(doc_id: str):
+    """删除一份资料及其级联的学习记录，并清理关联的磁盘文件。"""
+    doc = store.get_document(doc_id)
+    if doc is None:
+        return jsonify({"error": "资料不存在"}), 404
+    imports.remove_document_files(doc)
+    store.delete_document(doc_id)
+    return jsonify({"ok": True, "library": _library_payload()})
+
+
 def _original_path(doc: dict) -> Path | None:
     raw = doc.get("source_path") or ""
     if not raw:
@@ -647,6 +658,19 @@ def api_course_document(course_id: str):
     try:
         store.link_course_document(course_id, data["doc_id"])
         return jsonify({"library": _library_payload()})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/api/documents/<doc_id>/move", methods=["POST"])
+def api_document_move(doc_id: str):
+    """把资料迁移到目标课程；course_id 为空表示移入未分组资料。"""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("course_id", ""), str):
+        return jsonify({"error": "请指定目标课程"}), 400
+    try:
+        store.set_document_course(doc_id, data["course_id"].strip())
+        return jsonify({"ok": True, "library": _library_payload()})
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 

@@ -1331,8 +1331,21 @@ def reset_learning() -> None:
 
 
 def delete_document(doc_id: str) -> None:
-    """只删除数据库记录，不删除原始文件。"""
+    """删除文档记录及级联的学习数据，并清理解析任务与当前选择状态。
+
+    磁盘原文件由 imports.remove_document_files 单独处理；
+    此处只负责数据库，保证外键级联与孤儿任务都被清理。
+    """
     with _conn() as conn:
+        conn.execute("DELETE FROM import_jobs WHERE document_id = ?", (doc_id,))
+        conn.execute(
+            "DELETE FROM app_state WHERE key = 'selected_document_id' AND value = ?",
+            (doc_id,),
+        )
+        conn.execute(
+            "DELETE FROM app_state WHERE key = ?",
+            ("selected_thread:" + doc_id,),
+        )
         conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
 
 
@@ -1431,6 +1444,24 @@ def link_course_document(course_id: str, doc_id: str) -> None:
         raise ValueError("资料不存在")
     with _conn() as conn:
         conn.execute("INSERT OR IGNORE INTO course_documents VALUES (?, ?)", (course_id, doc_id))
+
+
+def set_document_course(doc_id: str, course_id: str) -> None:
+    """把文档迁移到指定课程；course_id 为空时移入「未分组资料」。
+
+    迁移会先解除该文档与所有课程的关联，再关联目标课程，
+    避免同一文档同时出现在多门课程下。
+    """
+    if get_document(doc_id) is None:
+        raise ValueError("资料不存在")
+    if course_id and get_course(course_id) is None:
+        raise ValueError("课程不存在")
+    with _conn() as conn:
+        conn.execute("DELETE FROM course_documents WHERE document_id = ?", (doc_id,))
+        if course_id:
+            conn.execute(
+                "INSERT OR IGNORE INTO course_documents VALUES (?, ?)", (course_id, doc_id)
+            )
 
 
 def list_threads(doc_id: Optional[str] = None) -> list[dict]:

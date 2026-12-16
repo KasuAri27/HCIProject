@@ -6,6 +6,7 @@
 
 import hashlib
 import re
+import shutil
 import threading
 import uuid
 from pathlib import Path
@@ -365,6 +366,35 @@ def process_job(job_id: str) -> None:
             stage="解析失败",
             error=message[:800],
         )
+
+
+def remove_document_files(doc: dict) -> None:
+    """删除文档关联的磁盘文件，配合 store.delete_document 使用。
+
+    - 导入文档：移除 db/originals/<doc_id>/ 目录（原件、提取图片与转换 PDF）。
+    - 资料库文档：额外移除资料库中的源文件，避免重启扫描后重新出现；
+      只允许删除资料库目录内的文件，越界路径一律跳过。
+    """
+    doc_id = doc.get("id") or ""
+    if doc_id:
+        originals = config.ORIGINALS_DIR / doc_id
+        if originals.is_dir():
+            shutil.rmtree(originals, ignore_errors=True)
+    if (doc.get("origin") or "") != "library":
+        return
+    source_path = doc.get("source_path") or ""
+    if not source_path:
+        return
+    path = Path(source_path)
+    try:
+        path.resolve().relative_to(source.LIBRARY_DIR.resolve())
+    except (OSError, ValueError):
+        return
+    try:
+        if path.is_file():
+            path.unlink()
+    except OSError:
+        pass
 
 
 def retry_job(job_id: str) -> Optional[dict]:

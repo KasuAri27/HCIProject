@@ -2562,6 +2562,18 @@ body.rail-right-closed #gutter-right {
 }
 .pdf-page-jump input::-webkit-inner-spin-button,
 .pdf-page-jump input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.pdf-zoom-input {
+  width: 52px;
+  padding: 2px 4px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: inherit;
+  text-align: center;
+}
+.pdf-zoom-input::-webkit-inner-spin-button,
+.pdf-zoom-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .pdf-controls-sep {
   width: 1px;
   height: 14px;
@@ -2581,7 +2593,8 @@ body.rail-right-closed #gutter-right {
 }
 .pdf-ctrl-btn:hover { background: rgba(255, 255, 255, 0.16); }
 .pdf-ctrl-btn:focus-visible,
-.pdf-page-jump input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pdf-page-jump input:focus-visible,
+.pdf-zoom-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pdf-ctrl-scale { min-width: 48px; }
 .composer-actions {
   display: inline-flex;

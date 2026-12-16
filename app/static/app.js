@@ -168,6 +168,14 @@ const btnConfirmCancel = $("btn-confirm-cancel");
 const btnConfirmOk = $("btn-confirm-ok");
 let confirmResolver = null;
 
+const moveDialog = $("move-dialog");
+const moveCourseSelect = $("move-course-select");
+const moveForm = $("move-form");
+const btnMoveCancel = $("btn-move-cancel");
+const btnMoveCancel2 = $("btn-move-cancel2");
+let moveDocId = "";
+let docMenuEl = null;
+
 const toastEl = $("toast");
 
 // ------------------------------------------------------------
@@ -960,8 +968,117 @@ function buildDocRow(doc) {
   format.textContent = FORMAT_LABEL[doc.source_format] || (doc.source_format || "").toUpperCase();
   row.appendChild(format);
 
+  const more = document.createElement("button");
+  more.type = "button";
+  more.className = "doc-more";
+  more.setAttribute("aria-label", "资料操作");
+  more.title = "资料操作";
+  more.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg>';
+  more.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openDocMenu(doc, more);
+  });
+  row.appendChild(more);
+
   row.addEventListener("click", () => loadDocument(doc.id, { markOpen: true }));
   return row;
+}
+
+// 资料行右侧的「⋯」菜单：迁移到课程、删除资料。
+function closeDocMenu() {
+  document.removeEventListener("pointerdown", onDocMenuOutside);
+  document.removeEventListener("keydown", onDocMenuEscape);
+  if (docMenuEl) {
+    docMenuEl.remove();
+    docMenuEl = null;
+  }
+}
+
+function onDocMenuOutside(event) {
+  if (docMenuEl && !docMenuEl.contains(event.target)) closeDocMenu();
+}
+
+function onDocMenuEscape(event) {
+  if (event.key === "Escape") closeDocMenu();
+}
+
+function openDocMenu(doc, anchor) {
+  closeDocMenu();
+  const menu = document.createElement("div");
+  menu.className = "doc-menu";
+  menu.setAttribute("role", "menu");
+
+  const moveItem = document.createElement("button");
+  moveItem.type = "button";
+  moveItem.className = "doc-menu-item";
+  moveItem.setAttribute("role", "menuitem");
+  moveItem.textContent = "移动到课程…";
+  moveItem.addEventListener("click", () => { closeDocMenu(); openMoveDialog(doc); });
+
+  const deleteItem = document.createElement("button");
+  deleteItem.type = "button";
+  deleteItem.className = "doc-menu-item is-danger";
+  deleteItem.setAttribute("role", "menuitem");
+  deleteItem.textContent = "删除资料";
+  deleteItem.addEventListener("click", () => { closeDocMenu(); requestDeleteDocument(doc); });
+
+  menu.appendChild(moveItem);
+  menu.appendChild(deleteItem);
+  document.body.appendChild(menu);
+  docMenuEl = menu;
+
+  const rect = anchor.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  let left = rect.right - menuRect.width;
+  let top = rect.bottom + 4;
+  if (left < 8) left = rect.left;
+  if (top + menuRect.height > window.innerHeight - 8) top = rect.top - menuRect.height - 4;
+  menu.style.left = `${Math.max(8, Math.round(left))}px`;
+  menu.style.top = `${Math.max(8, Math.round(top))}px`;
+
+  setTimeout(() => {
+    document.addEventListener("pointerdown", onDocMenuOutside);
+    document.addEventListener("keydown", onDocMenuEscape);
+  }, 0);
+}
+
+function openMoveDialog(doc) {
+  moveDocId = doc.id;
+  moveCourseSelect.replaceChildren();
+  const ungrouped = document.createElement("option");
+  ungrouped.value = "";
+  ungrouped.textContent = "未分组资料";
+  moveCourseSelect.appendChild(ungrouped);
+  for (const course of (libraryState.courses || [])) {
+    const option = document.createElement("option");
+    option.value = course.id;
+    option.textContent = course.title;
+    moveCourseSelect.appendChild(option);
+  }
+  const current = (libraryState.courses || []).find((course) => course.document_ids.includes(doc.id));
+  moveCourseSelect.value = current ? current.id : "";
+  moveDialog.showModal();
+}
+
+async function requestDeleteDocument(doc) {
+  const title = doc.title || doc.source_name || "未命名资料";
+  const confirmed = await showConfirm("删除资料", `确定删除「${title}」吗？删除后笔记、对话与学习记录会一并清除，且无法恢复。`);
+  if (!confirmed) return;
+  try {
+    const data = await api(`/api/documents/${doc.id}`, { method: "DELETE" });
+    applyLibrary(data.library);
+    if (currentDocId() === doc.id) {
+      selectedDocId = "";
+      pdfView.hidden = true;
+      clearPdfShell();
+      showEmpty();
+    }
+    renderLibrary();
+    renderJobStrip();
+    showToast("已删除资料");
+  } catch (error) {
+    showToast(error.message, 5000);
+  }
 }
 
 function renderJobStrip() {
@@ -2558,6 +2675,29 @@ function closeConfirm(result) {
 btnConfirmCancel.addEventListener("click", () => closeConfirm(false));
 btnConfirmOk.addEventListener("click", () => closeConfirm(true));
 
+function closeMoveDialog() {
+  if (moveDialog.open) moveDialog.close();
+}
+
+btnMoveCancel?.addEventListener("click", closeMoveDialog);
+btnMoveCancel2?.addEventListener("click", closeMoveDialog);
+moveForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!moveDocId) return;
+  try {
+    const data = await postJson(`/api/documents/${moveDocId}/move`, {
+      course_id: moveCourseSelect.value,
+    });
+    applyLibrary(data.library);
+    renderLibrary();
+    renderJobStrip();
+    closeMoveDialog();
+    showToast("已移动资料");
+  } catch (error) {
+    showToast(error.message, 5000);
+  }
+});
+
 function renderTopbarAvatar(profile) {
   if (!btnAvatar || !topbarAvatarImg || !topbarAvatarInitial) return;
   const name = (profile.display_name || "").trim();
@@ -3016,7 +3156,6 @@ $("btn-sidebar-fold").addEventListener("click", () => {
   if (isLibraryDrawer()) setLeftRail(false); else document.body.classList.add("library-closed");
 });
 $("btn-document-chat").addEventListener("click", toggleWorkspaceChat);
-$("btn-close-chat").addEventListener("click", () => setRightRail(false));
 $("btn-source-toggle").addEventListener("click", () => {
   document.body.classList.toggle("source-open");
   $("btn-source-toggle").setAttribute("aria-expanded", String(document.body.classList.contains("source-open")));

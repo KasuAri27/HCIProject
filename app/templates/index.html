@@ -93,8 +93,9 @@
                 </label>
                 <span class="pdf-controls-sep" aria-hidden="true"></span>
                 <button type="button" id="pdf-zoom-out" class="pdf-ctrl-btn" title="缩小 (-)" aria-label="缩小">−</button>
-                <button type="button" id="pdf-zoom-reset" class="pdf-ctrl-btn pdf-ctrl-scale" title="适应宽度 (0)" aria-label="恢复适应宽度">100%</button>
+                <input id="pdf-zoom-input" class="pdf-zoom-input" type="number" min="0" max="400" step="5" value="100" aria-label="自定义缩放百分比" title="输入缩放百分比后回车应用；0 恢复适应宽度">
                 <button type="button" id="pdf-zoom-in" class="pdf-ctrl-btn" title="放大 (+)" aria-label="放大">+</button>
+                <button type="button" id="pdf-zoom-fit" class="pdf-ctrl-btn pdf-ctrl-text" title="适应宽度 (0)" aria-label="适应宽度">适应</button>
                 <span class="pdf-controls-sep" aria-hidden="true"></span>
                 <button type="button" id="pdf-ask-page" class="pdf-ctrl-btn pdf-ctrl-text" title="发送当前整页画面给 AI" aria-label="问本页画面">问本页</button>
                 <button type="button" id="pdf-ask-region" class="pdf-ctrl-btn pdf-ctrl-text" title="在页面上拖出红框，发整页标注图给 AI" aria-label="框选页面区域提问" aria-pressed="false">框选</button>
@@ -136,7 +137,7 @@
     <!-- 右栏：批注 -->
     <aside class="rail rail-right edge-panel" data-edge="right" data-slide-state="open" id="rail-right" aria-label="AI 对话栏">
 
-      <header class="workspace-chat-head"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v11H8l-5 3zM6 7h8M6 10h5"/></svg><span id="workspace-chat-title">AI 对话</span><button type="button" class="icon-btn" id="btn-new-thread" aria-label="新建对话" title="新建对话"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button><button type="button" class="icon-btn" id="btn-close-chat" aria-label="收起 AI 对话"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M12 3v14"/></svg></button></header>
+      <header class="workspace-chat-head"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v11H8l-5 3zM6 7h8M6 10h5"/></svg><span id="workspace-chat-title">AI 对话</span><button type="button" class="icon-btn" id="btn-new-thread" aria-label="新建对话" title="新建对话"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button></header>
       <!-- 对话 -->
       <section class="pane is-active" id="pane-chat" role="region" aria-label="AI 对话">
       <!-- 划段气泡：停靠在批注栏顶部 -->
@@ -195,6 +196,11 @@
   <dialog class="workspace-course-dialog" id="course-dialog" aria-labelledby="course-dialog-title">
     <header><h2 id="course-dialog-title">创建课程</h2><button type="button" class="icon-btn" id="btn-course-cancel" aria-label="关闭创建课程">×</button></header>
     <form id="course-form"><label for="course-title">课程名称</label><input id="course-title" required maxlength="80" autocomplete="off" placeholder="例如：机器学习"><p class="workspace-form-error" id="course-form-error" role="alert" hidden></p><div class="workspace-form-actions"><button type="submit" class="btn btn-primary" id="btn-course-submit">创建课程</button></div></form>
+  </dialog>
+
+  <dialog class="workspace-course-dialog" id="move-dialog" aria-labelledby="move-dialog-title">
+    <header><h2 id="move-dialog-title">移动到课程</h2><button type="button" class="icon-btn" id="btn-move-cancel" aria-label="关闭移动资料">×</button></header>
+    <form id="move-form"><label for="move-course-select">目标课程</label><select id="move-course-select" aria-label="目标课程"></select><div class="workspace-form-actions"><button type="button" class="btn btn-quiet" id="btn-move-cancel2">取消</button><button type="submit" class="btn btn-primary" id="btn-move-submit">移动</button></div></form>
   </dialog>
 
   <dialog class="workspace-settings" id="workspace-settings" aria-labelledby="workspace-settings-title">

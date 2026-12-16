@@ -39,8 +39,9 @@ const ui = () => ({
   pageInput: document.getElementById("pdf-page-input"),
   pageTotal: document.getElementById("pdf-page-total"),
   zoomOut: document.getElementById("pdf-zoom-out"),
-  zoomReset: document.getElementById("pdf-zoom-reset"),
+  zoomInput: document.getElementById("pdf-zoom-input"),
   zoomIn: document.getElementById("pdf-zoom-in"),
+  zoomFit: document.getElementById("pdf-zoom-fit"),
   askPage: document.getElementById("pdf-ask-page"),
   askRegion: document.getElementById("pdf-ask-region"),
 });
@@ -121,9 +122,12 @@ function updatePageStatus() {
 
 function updateScaleStatus() {
   const el = ui();
-  if (!el.zoomReset) return;
+  if (!el.zoomInput) return;
   const pct = Math.round((viewer?.currentScale || 1) * 100);
-  el.zoomReset.textContent = `${pct}%`;
+  // 输入框聚焦时不覆盖用户正在输入的自定义倍数，避免打断编辑。
+  if (document.activeElement !== el.zoomInput) {
+    el.zoomInput.value = String(pct);
+  }
 }
 
 function fitWidth() {
@@ -137,6 +141,20 @@ function zoom(factor, origin) {
   const scale = viewer.currentScale || 1;
   const target = Math.max(0.25, Math.min(4, scale * factor));
   viewer.updateScale({ scaleFactor: target / scale, origin, drawingDelay: 100 });
+  updateScaleStatus();
+}
+
+function applyCustomScale(percent) {
+  if (!viewer || !currentPdf) return;
+  const raw = Math.round(Number(percent) || 0);
+  // 输入 0 等同于恢复适应宽度。
+  if (raw <= 0) {
+    fitWidth();
+    return;
+  }
+  const target = Math.max(0.25, Math.min(4, raw / 100));
+  const scale = viewer.currentScale || 1;
+  viewer.updateScale({ scaleFactor: target / scale, drawingDelay: 100 });
   updateScaleStatus();
 }
 
@@ -160,7 +178,21 @@ function bindReader() {
   });
   el.zoomIn?.addEventListener("click", () => zoom(1.15));
   el.zoomOut?.addEventListener("click", () => zoom(1 / 1.15));
-  el.zoomReset?.addEventListener("click", () => fitWidth());
+  el.zoomFit?.addEventListener("click", () => fitWidth());
+  const commitCustomScale = () => {
+    if (!el.zoomInput) return;
+    const value = Number.parseInt(el.zoomInput.value, 10);
+    if (Number.isFinite(value)) applyCustomScale(value);
+    else updateScaleStatus();
+  };
+  el.zoomInput?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      commitCustomScale();
+      el.zoomInput.blur();
+    }
+  });
+  el.zoomInput?.addEventListener("change", commitCustomScale);
   el.askPage?.addEventListener("click", () => {
     const page = viewer?.currentPageNumber || 1;
     const imageDataUrl = capturePageImage(page);

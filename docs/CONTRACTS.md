@@ -22,6 +22,8 @@
 | POST /api/import | multipart 字段 file；返回 document_id，非重复导入还有 version_id/job_id；保留 duplicate 状态 |
 | GET /api/imports、/api/imports/<job_id>；POST /api/imports/<job_id>/retry | 查询/重试解析任务；状态为 queued、parsing、ready、failed，进度 0～100 |
 | GET /api/documents/<doc_id>；POST /api/documents/<doc_id>/open | 返回文档内容；open 更新当前选择并标记已读 |
+| DELETE /api/documents/<doc_id> | 删除资料及其级联学习记录，并清理关联磁盘文件；返回 library |
+| POST /api/documents/<doc_id>/move | JSON `course_id`，空串表示移入未分组；把资料迁移到目标课程，返回 library |
 | GET /api/documents/<doc_id>/pdf、/api/documents/<doc_id>/original、/api/documents/<doc_id>/assets/<name> | 返回文件；保留各资源路由现有的路径处理与访问边界 |
 | GET/POST /api/documents/<doc_id>/position | 保存 version_id、block_id、block_offset、scroll_ratio；POST 只接受当前版本内的有效块，比例限制在 0～1 |
 | GET/POST /api/documents/<doc_id>/annotations；PATCH/DELETE /api/annotations/<annotation_id> | 标注包含块、版本、quote、start_offset/end_offset、note、color；范围按块内字符偏移解释 |
