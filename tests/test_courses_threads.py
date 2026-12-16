@@ -105,6 +105,35 @@ class CourseThreadTests(BaseTest):
         self.assertIsNone(self.client.get("/api/session").get_json()["selected_document"])
         self.assertEqual(self.client.delete(f"/api/documents/{doc_id}").status_code, 404)
 
+    def test_move_document_between_courses_and_ungrouped(self):
+        c1 = self.client.post("/api/courses", json={"title": "课程甲"}).get_json()["course"]["id"]
+        c2 = self.client.post("/api/courses", json={"title": "课程乙"}).get_json()["course"]["id"]
+        doc_id = self.upload("lecture.md", "# 讲义\n\n内容".encode()).get_json()["document_id"]
+        self.assertEqual(
+            self.client.post(f"/api/courses/{c1}/documents", json={"doc_id": doc_id}).status_code,
+            200,
+        )
+
+        moved = self.client.post(f"/api/documents/{doc_id}/move", json={"course_id": c2})
+        self.assertEqual(moved.status_code, 200)
+        courses_map = {c["id"]: c["document_ids"] for c in moved.get_json()["library"]["courses"]}
+        self.assertNotIn(doc_id, courses_map[c1])
+        self.assertIn(doc_id, courses_map[c2])
+
+        ungrouped = self.client.post(f"/api/documents/{doc_id}/move", json={"course_id": ""})
+        self.assertEqual(ungrouped.status_code, 200)
+        courses_map = {c["id"]: c["document_ids"] for c in ungrouped.get_json()["library"]["courses"]}
+        self.assertNotIn(doc_id, courses_map[c2])
+
+        self.assertEqual(
+            self.client.post(f"/api/documents/{doc_id}/move", json={"course_id": "missing"}).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post("/api/documents/missing/move", json={"course_id": c1}).status_code,
+            400,
+        )
+
 
 class CourseMigrationTests(BaseTest):
     def legacy_database(self):

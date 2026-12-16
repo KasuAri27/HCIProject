@@ -174,6 +174,14 @@ const btnConfirmCancel = $("btn-confirm-cancel");
 const btnConfirmOk = $("btn-confirm-ok");
 let confirmResolver = null;
 
+const moveDialog = $("move-dialog");
+const moveCourseSelect = $("move-course-select");
+const moveForm = $("move-form");
+const btnMoveCancel = $("btn-move-cancel");
+const btnMoveCancel2 = $("btn-move-cancel2");
+let moveDocId = "";
+let treeMenuEl = null;
+
 const toastEl = $("toast");
 const inlinePopover = $("inline-select-popover");
 const btnInlineQuote = $("btn-inline-quote");
@@ -629,17 +637,14 @@ function renderLibrary() {
     });
     heading.appendChild(toggle);
     if (course.id) {
-      const delCourse = document.createElement("button");
-      delCourse.type = "button";
-      delCourse.className = "tree-delete-btn";
-      delCourse.textContent = "×";
-      delCourse.title = `删除课程「${course.title}」`;
-      delCourse.setAttribute("aria-label", `删除课程 ${course.title}`);
-      delCourse.addEventListener("click", async (event) => {
+      const moreCourse = createMoreButton(`课程操作 ${course.title}`, "课程操作");
+      moreCourse.addEventListener("click", (event) => {
         event.stopPropagation();
-        await deleteCourseItem(course);
+        openTreeMenu(moreCourse, [
+          { label: "删除课程", danger: true, onSelect: () => deleteCourseItem(course) },
+        ]);
       });
-      heading.appendChild(delCourse);
+      heading.appendChild(moreCourse);
     }
     group.appendChild(heading);
     if (expanded) {
@@ -992,20 +997,101 @@ function buildDocRow(doc) {
   format.textContent = FORMAT_LABEL[doc.source_format] || (doc.source_format || "").toUpperCase();
   row.appendChild(format);
 
-  const delDoc = document.createElement("button");
-  delDoc.type = "button";
-  delDoc.className = "tree-delete-btn";
-  delDoc.textContent = "×";
-  delDoc.title = `删除资料「${doc.title || doc.source_name || "未命名"}」`;
-  delDoc.setAttribute("aria-label", `删除资料 ${doc.title || doc.source_name || "未命名"}`);
-  delDoc.addEventListener("click", async (e) => {
+  const moreDoc = createMoreButton(`资料操作 ${doc.title || doc.source_name || "未命名"}`, "资料操作");
+  moreDoc.addEventListener("click", (e) => {
     e.stopPropagation();
-    await deleteDocumentItem(doc);
+    openTreeMenu(moreDoc, [
+      { label: "移动到课程…", onSelect: () => openMoveDialog(doc) },
+      { label: "删除资料", danger: true, onSelect: () => deleteDocumentItem(doc) },
+    ]);
   });
-  row.appendChild(delDoc);
+  row.appendChild(moreDoc);
 
   row.addEventListener("click", () => loadDocument(doc.id, { markOpen: true }));
   return row;
+}
+
+// 左侧课程行与资料行共用的「⋯」按钮与弹出菜单：课程菜单仅操作课程，资料菜单仅操作资料。
+function createMoreButton(ariaLabel, title) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "doc-more";
+  btn.setAttribute("aria-label", ariaLabel);
+  btn.title = title;
+  btn.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg>';
+  return btn;
+}
+
+function closeTreeMenu() {
+  document.removeEventListener("pointerdown", onTreeMenuOutside);
+  document.removeEventListener("keydown", onTreeMenuEscape);
+  if (treeMenuEl) {
+    treeMenuEl.remove();
+    treeMenuEl = null;
+  }
+}
+
+function onTreeMenuOutside(event) {
+  if (treeMenuEl && !treeMenuEl.contains(event.target)) closeTreeMenu();
+}
+
+function onTreeMenuEscape(event) {
+  if (event.key === "Escape") closeTreeMenu();
+}
+
+function openTreeMenu(anchor, items) {
+  closeTreeMenu();
+  const menu = document.createElement("div");
+  menu.className = "doc-menu";
+  menu.setAttribute("role", "menu");
+  for (const item of items) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = item.danger ? "doc-menu-item is-danger" : "doc-menu-item";
+    btn.setAttribute("role", "menuitem");
+    btn.textContent = item.label;
+    btn.addEventListener("click", () => {
+      closeTreeMenu();
+      item.onSelect();
+    });
+    menu.appendChild(btn);
+  }
+  document.body.appendChild(menu);
+  treeMenuEl = menu;
+
+  const rect = anchor.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  let left = rect.right - menuRect.width;
+  let top = rect.bottom + 4;
+  if (left < 8) left = rect.left;
+  if (top + menuRect.height > window.innerHeight - 8) top = rect.top - menuRect.height - 4;
+  menu.style.left = `${Math.max(8, Math.round(left))}px`;
+  menu.style.top = `${Math.max(8, Math.round(top))}px`;
+
+  // 延迟到当前点击事件冒泡完成后再注册外部点击监听，避免刚打开就被立刻关闭。
+  setTimeout(() => {
+    document.addEventListener("pointerdown", onTreeMenuOutside);
+    document.addEventListener("keydown", onTreeMenuEscape);
+  }, 0);
+}
+
+function openMoveDialog(doc) {
+  if (!moveDialog || !moveCourseSelect) return;
+  moveDocId = doc.id;
+  moveCourseSelect.replaceChildren();
+  const ungrouped = document.createElement("option");
+  ungrouped.value = "";
+  ungrouped.textContent = "未分组资料";
+  moveCourseSelect.appendChild(ungrouped);
+  for (const course of (libraryState.courses || [])) {
+    const option = document.createElement("option");
+    option.value = course.id;
+    option.textContent = course.title;
+    moveCourseSelect.appendChild(option);
+  }
+  const current = (libraryState.courses || []).find((course) => course.document_ids.includes(doc.id));
+  moveCourseSelect.value = current ? current.id : "";
+  moveDialog.showModal();
 }
 
 function renderJobStrip() {
@@ -2934,6 +3020,29 @@ function closeConfirm(result) {
 
 btnConfirmCancel.addEventListener("click", () => closeConfirm(false));
 btnConfirmOk.addEventListener("click", () => closeConfirm(true));
+
+function closeMoveDialog() {
+  if (moveDialog && moveDialog.open) moveDialog.close();
+}
+
+btnMoveCancel?.addEventListener("click", closeMoveDialog);
+btnMoveCancel2?.addEventListener("click", closeMoveDialog);
+moveForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!moveDocId) return;
+  try {
+    const data = await postJson(`/api/documents/${encodeURIComponent(moveDocId)}/move`, {
+      course_id: moveCourseSelect.value,
+    });
+    applyLibrary(data.library);
+    renderLibrary();
+    renderJobStrip();
+    closeMoveDialog();
+    showToast("已移动资料");
+  } catch (error) {
+    showToast(error.message || "移动资料失败", 5000);
+  }
+});
 
 function renderTopbarAvatar(profile) {
   if (!btnAvatar || !topbarAvatarImg || !topbarAvatarInitial) return;

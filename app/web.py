@@ -667,6 +667,19 @@ def api_course_document(course_id: str):
         return jsonify({"error": str(exc)}), 400
 
 
+@app.route("/api/documents/<doc_id>/move", methods=["POST"])
+def api_document_move(doc_id: str):
+    """把资料迁移到目标课程；course_id 为空串表示移入未分组资料。"""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("course_id", ""), str):
+        return jsonify({"error": "请指定目标课程"}), 400
+    try:
+        store.set_document_course(doc_id, data.get("course_id", "").strip())
+        return jsonify({"ok": True, "library": _library_payload()})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
 @app.route("/api/threads", methods=["GET", "POST"])
 def api_threads():
     if request.method == "GET":

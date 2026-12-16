@@ -215,6 +215,11 @@
     <form id="course-form"><label for="course-title">课程名称</label><input id="course-title" required maxlength="80" autocomplete="off" placeholder="例如：机器学习"><p class="workspace-form-error" id="course-form-error" role="alert" hidden></p><div class="workspace-form-actions"><button type="submit" class="btn btn-primary" id="btn-course-submit">创建课程</button></div></form>
   </dialog>
 
+  <dialog class="workspace-course-dialog" id="move-dialog" aria-labelledby="move-dialog-title">
+    <header><h2 id="move-dialog-title">移动到课程</h2><button type="button" class="icon-btn" id="btn-move-cancel" aria-label="关闭移动资料">×</button></header>
+    <form id="move-form"><label for="move-course-select">目标课程</label><select id="move-course-select" aria-label="目标课程"></select><div class="workspace-form-actions"><button type="button" class="btn btn-quiet" id="btn-move-cancel2">取消</button><button type="submit" class="btn btn-primary" id="btn-move-submit">移动</button></div></form>
+  </dialog>
+
   <dialog class="workspace-settings" id="workspace-settings" aria-labelledby="workspace-settings-title">
     <header class="workspace-settings-head">
       <h2 id="workspace-settings-title">工作台设置</h2>

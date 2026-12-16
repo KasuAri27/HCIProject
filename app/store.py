@@ -1442,6 +1442,21 @@ def link_course_document(course_id: str, doc_id: str) -> None:
         conn.execute("INSERT OR IGNORE INTO course_documents VALUES (?, ?)", (course_id, doc_id))
 
 
+def set_document_course(doc_id: str, course_id: str) -> None:
+    """把资料迁移到指定课程；course_id 为空时移入「未分组资料」。
+
+    先解除该资料与所有既有课程的关联，再建立新关联，避免同一资料同时出现在多门课程下。
+    """
+    if get_document(doc_id) is None:
+        raise ValueError("资料不存在")
+    if course_id and get_course(course_id) is None:
+        raise ValueError("课程不存在")
+    with _conn() as conn:
+        conn.execute("DELETE FROM course_documents WHERE document_id = ?", (doc_id,))
+        if course_id:
+            conn.execute("INSERT OR IGNORE INTO course_documents VALUES (?, ?)", (course_id, doc_id))
+
+
 def list_threads(doc_id: Optional[str] = None) -> list[dict]:
     with _conn() as conn:
         sql = ("SELECT t.*, COUNT(m.id) AS message_count FROM chat_threads t "
