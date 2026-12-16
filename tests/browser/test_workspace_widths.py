@@ -51,7 +51,7 @@ class WorkspaceWidthTests(unittest.TestCase):
         self.assertLessEqual(course / 1600, 0.20)
         self.assertAlmostEqual(source / 1600, 0.50, delta=0.005)
         self.assertAlmostEqual(notes + chat, 1600 - course - source - 3, delta=1)
-        self.page.locator("#btn-close-chat").click()
+        self.page.locator("#btn-chat-toggle").click()
         expect(self.page.locator("#rail-right")).to_be_hidden()
         self.assertAlmostEqual(self.page.locator("#reading").bounding_box()["width"], source, delta=1)
         self.assertAlmostEqual(self.page.locator("#notes-rail").bounding_box()["width"], notes + chat + 1, delta=1)
@@ -114,7 +114,7 @@ class WorkspaceWidthTests(unittest.TestCase):
             editor.fill("尚未发送的内容")
             before = self.page.locator("#notes-rail").bounding_box()["width"]
             source = self.page.locator("#reading").bounding_box()
-            self.page.locator("#btn-close-chat").click()
+            self.page.locator("#btn-chat-toggle").click()
             # 检查真实运行中的位移动画，避免只有状态改变、面板直接消失。
             moving = rail.evaluate("el => el.getAnimations().some(a => a.transitionProperty === 'transform')")
             self.assertTrue(moving)

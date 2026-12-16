@@ -121,7 +121,7 @@ class CourseWorkspaceTests(unittest.TestCase):
         self.assertLess(notes_box["x"], chat_box["x"])
         width = source_box["width"]
         notes_width = self.page.locator("#notes-rail").bounding_box()["width"]
-        self.page.locator("#btn-close-chat").click()
+        self.page.locator("#btn-chat-toggle").click()
         expect(self.page.locator("#pane-chat")).to_be_hidden()
         expect(self.page.locator("#pane-notes")).to_be_visible()
         self.assertAlmostEqual(self.page.locator("#reading").bounding_box()["width"], width, delta=1)
