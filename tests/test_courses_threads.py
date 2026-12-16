@@ -82,6 +82,29 @@ class CourseThreadTests(BaseTest):
         self.assertIn("会话二独有的问题", prompt)
         self.assertNotIn("会话一独有的问题", prompt)
 
+    def test_delete_course_keeps_documents_and_delete_document_clears_selection(self):
+        course = self.client.post("/api/courses", json={"title": "待删课程"}).get_json()["course"]
+        doc_id = self.upload("sample.md", "# 标题\n\n测试正文。".encode()).get_json()["document_id"]
+        self.assertEqual(
+            self.client.post(f"/api/courses/{course['id']}/documents", json={"doc_id": doc_id}).status_code,
+            200,
+        )
+        self.client.post(f"/api/documents/{doc_id}/open")
+
+        # 删除课程后文档应保留在资料库中。
+        res_course = self.client.delete(f"/api/courses/{course['id']}")
+        self.assertEqual(res_course.status_code, 200)
+        self.assertNotIn(course["id"], [c["id"] for c in res_course.get_json()["library"]["courses"]])
+        self.assertIn(doc_id, [d["id"] for d in res_course.get_json()["library"]["documents"]])
+        self.assertEqual(self.client.delete(f"/api/courses/{course['id']}").status_code, 404)
+
+        # 删除文档后选中态应被清空，文档从资料库移除。
+        res_doc = self.client.delete(f"/api/documents/{doc_id}")
+        self.assertEqual(res_doc.status_code, 200)
+        self.assertNotIn(doc_id, [d["id"] for d in res_doc.get_json()["library"]["documents"]])
+        self.assertIsNone(self.client.get("/api/session").get_json()["selected_document"])
+        self.assertEqual(self.client.delete(f"/api/documents/{doc_id}").status_code, 404)
+
 
 class CourseMigrationTests(BaseTest):
     def legacy_database(self):

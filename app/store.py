@@ -1330,10 +1330,19 @@ def reset_learning() -> None:
         conn.execute("DELETE FROM app_state WHERE key GLOB 'selected_thread:*'")
 
 
-def delete_document(doc_id: str) -> None:
-    """只删除数据库记录，不删除原始文件。"""
+def delete_document(doc_id: str) -> bool:
+    """删除文档及其级联学习记录（不删除磁盘原文件）；不存在时返回 False。"""
     with _conn() as conn:
+        exists = conn.execute("SELECT 1 FROM documents WHERE id = ?", (doc_id,)).fetchone()
+        if exists is None:
+            return False
+        conn.execute(
+            "DELETE FROM app_state WHERE key = 'selected_document_id' AND value = ?",
+            (doc_id,),
+        )
+        conn.execute("DELETE FROM app_state WHERE key = ?", (f"selected_thread:{doc_id}",))
         conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+    return True
 
 
 
@@ -1472,3 +1481,11 @@ def selected_thread(doc_id: str) -> Optional[str]:
 def select_thread(doc_id: str, thread_id: str) -> None:
     resolve_thread(doc_id, thread_id)
     set_state("selected_thread:" + doc_id, thread_id)
+
+
+
+def delete_course(course_id: str) -> bool:
+    """删除课程本身并解除关联，课程下文档保留在未分组资料中。"""
+    with _conn() as conn:
+        cur = conn.execute("DELETE FROM courses WHERE id = ?", (course_id,))
+    return cur.rowcount > 0

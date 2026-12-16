@@ -44,7 +44,7 @@ let railLeftPinned = false;
 let pdfShellPromise = null;
 
 function getPdfShell() {
-  if (!pdfShellPromise) pdfShellPromise = import("./pdf-viewer.js?v=6.4.299-3");
+  if (!pdfShellPromise) pdfShellPromise = import("./pdf-viewer.js?v=6.4.299-4");
   return pdfShellPromise;
 }
 
@@ -152,6 +152,12 @@ const chatSuggestionsEl = $("chat-suggestions");
 const chatInput = $("chat-input");
 const btnChatSend = $("btn-chat-send");
 const btnChatStop = $("btn-chat-stop");
+const chatQuoteChip = $("chat-quote-chip");
+const chatQuoteThumb = $("chat-quote-thumb");
+const chatQuoteMeta = $("chat-quote-meta");
+const chatQuoteText = $("chat-quote-text");
+const btnChatQuoteClear = $("btn-chat-quote-clear");
+let pendingChatQuote = null;
 let activeStreamController = null;
 const notesEmpty = $("notes-empty");
 const notesLayout = $("notes-layout");
@@ -169,6 +175,19 @@ const btnConfirmOk = $("btn-confirm-ok");
 let confirmResolver = null;
 
 const toastEl = $("toast");
+const inlinePopover = $("inline-select-popover");
+const btnInlineQuote = $("btn-inline-quote");
+const btnInlineNote = $("btn-inline-note");
+const btnInlineAnnotate = $("btn-inline-annotate");
+const inlineAnnotateBox = $("inline-annotate-box");
+const inlineAnnotateInput = $("inline-annotate-input");
+const btnInlineAnnotateCancel = $("btn-inline-annotate-cancel");
+const btnInlineAnnotateSave = $("btn-inline-annotate-save");
+const annotationPopover = $("annotation-popover");
+const annotationPopoverList = $("annotation-popover-list");
+const btnAnnotationPopoverClose = $("btn-annotation-popover-close");
+let inlineSelection = null;
+let currentAnnotations = [];
 
 // ------------------------------------------------------------
 // 工具
@@ -609,6 +628,19 @@ function renderLibrary() {
       renderLibrary();
     });
     heading.appendChild(toggle);
+    if (course.id) {
+      const delCourse = document.createElement("button");
+      delCourse.type = "button";
+      delCourse.className = "tree-delete-btn";
+      delCourse.textContent = "×";
+      delCourse.title = `删除课程「${course.title}」`;
+      delCourse.setAttribute("aria-label", `删除课程 ${course.title}`);
+      delCourse.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        await deleteCourseItem(course);
+      });
+      heading.appendChild(delCourse);
+    }
     group.appendChild(heading);
     if (expanded) {
       for (const doc of visibleDocs) {
@@ -960,6 +992,18 @@ function buildDocRow(doc) {
   format.textContent = FORMAT_LABEL[doc.source_format] || (doc.source_format || "").toUpperCase();
   row.appendChild(format);
 
+  const delDoc = document.createElement("button");
+  delDoc.type = "button";
+  delDoc.className = "tree-delete-btn";
+  delDoc.textContent = "×";
+  delDoc.title = `删除资料「${doc.title || doc.source_name || "未命名"}」`;
+  delDoc.setAttribute("aria-label", `删除资料 ${doc.title || doc.source_name || "未命名"}`);
+  delDoc.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    await deleteDocumentItem(doc);
+  });
+  row.appendChild(delDoc);
+
   row.addEventListener("click", () => loadDocument(doc.id, { markOpen: true }));
   return row;
 }
@@ -1279,6 +1323,9 @@ function renderDocView(data) {
   }
   currentViewMode = data.view_mode === "pdf" ? "pdf" : "markdown";
   currentPdfUrl = data.pdf_url || "";
+  currentAnnotations = Array.isArray(data.annotations) ? data.annotations : [];
+  closeInlinePopover();
+  closeAnnotationPopover();
   updateWorkspaceDocument();
 
   if (data.status !== "ready") {
@@ -1317,6 +1364,7 @@ function renderDocView(data) {
   attachCopyButtons(docBody);
   attachHashLinks(docBody);
   bindBlockClicks();
+  renderMarginAnnotations();
 
   setTimeout(() => {
     restorePosition(data.position);
@@ -1690,18 +1738,312 @@ function onTextSelection() {
   }
   const quote = sel.toString().trim();
   if (!quote) return;
-  openBubble({
-    quote,
-    blockId: block.dataset.blockId,
-    start: selectionOffsets(block, range, "start"),
-    end: selectionOffsets(block, range, "end"),
-    locator: block.dataset.locator || "",
-    blockEl: block,
-  });
+  const rect = range.getBoundingClientRect();
+  openInlinePopover(
+    {
+      quote,
+      blockId: block.dataset.blockId,
+      start: selectionOffsets(block, range, "start"),
+      end: selectionOffsets(block, range, "end"),
+      locator: block.dataset.locator || "",
+      blockEl: block,
+    },
+    rect
+  );
 }
 
+function positionFloatingBox(box, rect, preferredAbove = true) {
+  box.hidden = false;
+  const bw = box.offsetWidth || 220;
+  const bh = box.offsetHeight || 42;
+  const pad = 10;
+  let left = (rect.left + rect.right) / 2 - bw / 2;
+  left = Math.max(pad, Math.min(window.innerWidth - bw - pad, left));
+  let top = preferredAbove ? rect.top - bh - 10 : rect.bottom + 10;
+  if (top < pad) top = rect.bottom + 10;
+  if (top + bh > window.innerHeight - pad) top = Math.max(pad, window.innerHeight - bh - pad);
+  box.style.left = `${Math.round(left)}px`;
+  box.style.top = `${Math.round(top)}px`;
+}
+
+function closeInlinePopover() {
+  if (!inlinePopover) return;
+  inlinePopover.hidden = true;
+  if (inlineAnnotateBox) inlineAnnotateBox.hidden = true;
+  if (inlineAnnotateInput) inlineAnnotateInput.value = "";
+  inlineSelection = null;
+}
+
+function openInlinePopover(info, rect) {
+  if (!inlinePopover) {
+    openBubble(info);
+    return;
+  }
+  closeAnnotationPopover();
+  inlineSelection = info;
+  if (inlineAnnotateBox) inlineAnnotateBox.hidden = true;
+  if (inlineAnnotateInput) inlineAnnotateInput.value = "";
+  const anchor = rect && (rect.width || rect.height || rect.left || rect.top)
+    ? rect
+    : { left: window.innerWidth / 2, right: window.innerWidth / 2, top: 140, bottom: 160 };
+  positionFloatingBox(inlinePopover, anchor, true);
+}
+
+function closeAnnotationPopover() {
+  if (annotationPopover) annotationPopover.hidden = true;
+}
+
+function openAnnotationPopover(items, anchorEl) {
+  if (!annotationPopover || !annotationPopoverList) return;
+  closeInlinePopover();
+  annotationPopoverList.replaceChildren();
+  for (const item of items) {
+    const card = document.createElement("div");
+    card.className = "annotation-card";
+    const quoteEl = document.createElement("blockquote");
+    quoteEl.className = "annotation-card-quote";
+    const q = item.quote || "";
+    quoteEl.textContent = q.length > 90 ? `${q.slice(0, 90)}…` : q;
+    card.appendChild(quoteEl);
+    const noteEl = document.createElement("p");
+    noteEl.className = "annotation-card-note";
+    noteEl.textContent = item.note || "（无文字批注）";
+    card.appendChild(noteEl);
+    const footer = document.createElement("div");
+    footer.className = "annotation-card-actions";
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-small btn-quiet";
+    delBtn.textContent = "删除";
+    delBtn.addEventListener("click", async () => {
+      try {
+        await api(`/api/annotations/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+        currentAnnotations = currentAnnotations.filter((a) => a.id !== item.id);
+        renderMarginAnnotations();
+        const remaining = items.filter((a) => a.id !== item.id);
+        if (remaining.length) openAnnotationPopover(remaining, anchorEl);
+        else closeAnnotationPopover();
+        showToast("已删除批注");
+      } catch (err) {
+        showToast(err.message || "删除批注失败", 4000);
+      }
+    });
+    footer.appendChild(delBtn);
+    card.appendChild(footer);
+    annotationPopoverList.appendChild(card);
+  }
+  positionFloatingBox(annotationPopover, anchorEl.getBoundingClientRect(), false);
+}
+
+/**
+ * 在已批注内容的最右侧空白处渲染极简批注标记点（Markdown 按块、PDF 按页）。
+ */
+function renderMarginAnnotations() {
+  document.querySelectorAll(".margin-note-pin").forEach((el) => el.remove());
+  if (!currentAnnotations.length) return;
+  if (currentViewMode === "pdf") {
+    const pageOfBlock = new Map();
+    for (const blk of currentBlocks || []) {
+      const loc = blk.locator || {};
+      const page = Number(loc.page || loc.slide || 0);
+      if (page) pageOfBlock.set(blk.id, page);
+    }
+    const byPage = new Map();
+    for (const ann of currentAnnotations) {
+      const page = pageOfBlock.get(ann.block_id) || 1;
+      if (!byPage.has(page)) byPage.set(page, []);
+      byPage.get(page).push(ann);
+    }
+    for (const [page, list] of byPage.entries()) {
+      const pageEl = document.querySelector(`#pdf-viewer .page[data-page-number="${page}"]`);
+      if (!pageEl) continue;
+      const pin = document.createElement("button");
+      pin.type = "button";
+      pin.className = "margin-note-pin margin-note-pin-pdf";
+      pin.textContent = String(list.length);
+      pin.title = `本页有 ${list.length} 条批注，点击查看`;
+      pin.setAttribute("aria-label", `查看第 ${page} 页的 ${list.length} 条批注`);
+      pin.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openAnnotationPopover(list, pin);
+      });
+      pageEl.appendChild(pin);
+    }
+    return;
+  }
+
+  const byBlock = new Map();
+  for (const ann of currentAnnotations) {
+    if (!byBlock.has(ann.block_id)) byBlock.set(ann.block_id, []);
+    byBlock.get(ann.block_id).push(ann);
+  }
+  for (const [blockId, list] of byBlock.entries()) {
+    const blockEl = docBody.querySelector(`.doc-block[data-block-id="${CSS.escape(blockId)}"]`);
+    if (!blockEl) continue;
+    blockEl.classList.add("has-margin-note");
+    const pin = document.createElement("button");
+    pin.type = "button";
+    pin.className = "margin-note-pin";
+    pin.textContent = String(list.length);
+    pin.title = `此处有 ${list.length} 条批注，点击查看`;
+    pin.setAttribute("aria-label", `查看此处 ${list.length} 条批注`);
+    pin.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openAnnotationPopover(list, pin);
+    });
+    blockEl.appendChild(pin);
+  }
+}
+
+async function appendSelectionToNotes(info) {
+  const quote = (info?.quote || info?.locator || "").trim();
+  if (!quote) return showToast("先划选一段内容");
+  const block = `> ${quote.split(/\r?\n/).join("\n> ")}`;
+  if (notesDocId !== currentDocId()) await loadNotes(currentDocId());
+  prepareNotesWrite();
+  notesContentEl.value = notesContentEl.value.trim()
+    ? `${notesContentEl.value.trimEnd()}\n\n${block}`
+    : block;
+  finishNotesWrite();
+  notesDirty = true;
+  await saveNotesNow();
+  showToast("已记进当前资料笔记");
+}
+
+async function saveInlineAnnotation() {
+  if (!inlineSelection || !currentDocId()) return;
+  const noteText = (inlineAnnotateInput?.value || "").trim();
+  if (!noteText) {
+    showToast("先写下批注内容");
+    inlineAnnotateInput?.focus();
+    return;
+  }
+  const blockId = inlineSelection.blockId || (currentBlocks[0] && currentBlocks[0].id) || "";
+  if (!blockId) {
+    showToast("当前资料没有可定位的内容块，暂时无法添加批注");
+    return;
+  }
+  const quote = (inlineSelection.quote || inlineSelection.locator || "选中内容").trim();
+  const start = Number.isInteger(inlineSelection.start) ? inlineSelection.start : 0;
+  const end = Number.isInteger(inlineSelection.end) && inlineSelection.end > start
+    ? inlineSelection.end
+    : Math.max(start + 1, quote.length);
+  try {
+    const res = await postJson(`/api/documents/${encodeURIComponent(currentDocId())}/annotations`, {
+      block_id: blockId,
+      quote,
+      start_offset: start,
+      end_offset: end,
+      note: noteText,
+      color: "amber",
+    });
+    if (res && res.annotation) {
+      currentAnnotations.push(res.annotation);
+      renderMarginAnnotations();
+    }
+    closeInlinePopover();
+    showToast("已添加批注");
+  } catch (err) {
+    showToast(err.message || "保存批注失败", 5000);
+  }
+}
+
+function clearComposerQuote() {
+  pendingChatQuote = null;
+  if (chatQuoteChip) chatQuoteChip.hidden = true;
+  if (chatQuoteThumb) {
+    chatQuoteThumb.hidden = true;
+    chatQuoteThumb.removeAttribute("src");
+  }
+  if (chatQuoteText) chatQuoteText.textContent = "";
+}
+
+function attachComposerQuote(info) {
+  if (!info) return;
+  pendingChatQuote = {
+    quote: (info.quote || "").trim(),
+    blockId: info.blockId || "",
+    locator: info.locator || "",
+    imageDataUrl: info.imageDataUrl || "",
+  };
+  if (chatQuoteMeta) {
+    chatQuoteMeta.textContent = info.locator ? `引用 · ${info.locator}` : "引用";
+  }
+  if (chatQuoteText) {
+    const label = pendingChatQuote.quote || pendingChatQuote.locator || "当前页面画面";
+    chatQuoteText.textContent = label.length > 140 ? `${label.slice(0, 140)}…` : label;
+  }
+  if (chatQuoteThumb) {
+    if (pendingChatQuote.imageDataUrl) {
+      chatQuoteThumb.src = pendingChatQuote.imageDataUrl;
+      chatQuoteThumb.hidden = false;
+    } else {
+      chatQuoteThumb.hidden = true;
+      chatQuoteThumb.removeAttribute("src");
+    }
+  }
+  if (chatQuoteChip) chatQuoteChip.hidden = false;
+  closeBubble(true);
+  openRightRail();
+  switchTab("chat");
+  chatInput?.focus();
+}
+
+btnChatQuoteClear?.addEventListener("click", clearComposerQuote);
+
+btnInlineQuote?.addEventListener("click", () => {
+  if (!inlineSelection) return;
+  const info = inlineSelection;
+  closeInlinePopover();
+  attachComposerQuote(info);
+});
+btnInlineNote?.addEventListener("click", async () => {
+  if (!inlineSelection) return;
+  const info = inlineSelection;
+  closeInlinePopover();
+  await appendSelectionToNotes(info);
+});
+btnInlineAnnotate?.addEventListener("click", () => {
+  if (!inlineAnnotateBox) return;
+  inlineAnnotateBox.hidden = false;
+  inlineAnnotateInput?.focus();
+});
+btnInlineAnnotateCancel?.addEventListener("click", () => closeInlinePopover());
+btnInlineAnnotateSave?.addEventListener("click", () => saveInlineAnnotation());
+inlineAnnotateInput?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    saveInlineAnnotation();
+  } else if (e.key === "Escape") {
+    closeInlinePopover();
+  }
+});
+btnAnnotationPopoverClose?.addEventListener("click", () => closeAnnotationPopover());
+document.addEventListener("pointerdown", (e) => {
+  if (inlinePopover && !inlinePopover.hidden && !inlinePopover.contains(e.target)) {
+    closeInlinePopover();
+  }
+  if (
+    annotationPopover &&
+    !annotationPopover.hidden &&
+    !annotationPopover.contains(e.target) &&
+    !e.target.closest(".margin-note-pin")
+  ) {
+    closeAnnotationPopover();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeInlinePopover();
+    closeAnnotationPopover();
+  }
+});
+window.addEventListener("learning:pdf-rendered", () => {
+  if (currentViewMode === "pdf") renderMarginAnnotations();
+});
+
 function onBlockClick(e) {
-  if (e.target.closest("a, button, .copy-btn")) return;
+  if (e.target.closest("a, button, .copy-btn, .margin-note-pin")) return;
   const sel = window.getSelection();
   if (sel && !sel.isCollapsed && sel.toString().trim()) return;
   const block = e.target.closest(".doc-block");
@@ -1710,14 +2052,17 @@ function onBlockClick(e) {
   if (!text) return;
   const raw = block.textContent || "";
   const start = Math.max(0, raw.indexOf(text));
-  openBubble({
-    quote: text,
-    blockId: block.dataset.blockId,
-    start,
-    end: start + text.length,
-    locator: block.dataset.locator || "",
-    blockEl: block,
-  });
+  openInlinePopover(
+    {
+      quote: text,
+      blockId: block.dataset.blockId,
+      start,
+      end: start + text.length,
+      locator: block.dataset.locator || "",
+      blockEl: block,
+    },
+    { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }
+  );
 }
 
 docBody.addEventListener("mouseup", () => {
@@ -1739,9 +2084,15 @@ function findBlockForPdfPage(pageNum, quote = "") {
   return candidates[0].id || "";
 }
 
-// PDF / DOCX / PPTX（PDF.js 文字层）划选文字直接呼出划段提问气泡。
+// PDF / DOCX / PPTX（PDF.js 文字层）划选文字在选区旁边弹出悬浮操作气泡。
 const pdfViewerContainerEl = $("pdf-viewer-container");
-pdfViewerContainerEl?.addEventListener("mouseup", () => {
+pdfViewerContainerEl?.addEventListener("mouseup", (event) => {
+  const fallbackRect = {
+    left: event.clientX,
+    right: event.clientX,
+    top: event.clientY,
+    bottom: event.clientY,
+  };
   setTimeout(() => {
     if (currentViewMode !== "pdf") return;
     const sel = window.getSelection();
@@ -1753,26 +2104,39 @@ pdfViewerContainerEl?.addEventListener("mouseup", () => {
     const anchorEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
     const pageEl = anchorEl?.closest?.(".page");
     const pageNum = Number(pageEl?.dataset?.pageNumber || pdfReadingPage || 1);
-    openBubble({
-      quote,
-      blockId: findBlockForPdfPage(pageNum, quote),
-      locator: `第 ${pageNum} 页`,
-    });
+    const r = range.getBoundingClientRect();
+    const rect = r && (r.width > 0 || r.height > 0) ? r : fallbackRect;
+    openInlinePopover(
+      {
+        quote,
+        blockId: findBlockForPdfPage(pageNum, quote),
+        locator: `第 ${pageNum} 页`,
+      },
+      rect
+    );
   }, 0);
 });
 
-// 接收「问本页」或「框选」生成的完整页截图，打开气泡并附带视觉预览。
+// 接收「问本页」或「框选」生成的完整页截图：框选在红框旁弹悬浮气泡，问本页直接打开右侧气泡。
 window.addEventListener("learning:pdf-capture", (event) => {
   const detail = event.detail || {};
   if (!detail.imageDataUrl) return;
   const pageNum = Number(detail.page || pdfReadingPage || 1);
-  openBubble({
+  const info = {
     quote: "",
     blockId: findBlockForPdfPage(pageNum),
     locator: detail.mode === "region" ? `第 ${pageNum} 页（已红框标出提问区域）` : `第 ${pageNum} 页完整画面`,
     imageDataUrl: detail.imageDataUrl,
-  });
-  bubbleInput.focus();
+  };
+  if (detail.mode === "region") {
+    const stageRect = pdfViewerContainerEl?.getBoundingClientRect();
+    const fallback = stageRect
+      ? { left: stageRect.left + stageRect.width / 2, right: stageRect.left + stageRect.width / 2, top: stageRect.top + stageRect.height / 3, bottom: stageRect.top + stageRect.height / 3 }
+      : null;
+    openInlinePopover(info, detail.anchorRect || fallback);
+  } else {
+    attachComposerQuote(info);
+  }
 });
 
 bubbleClose.addEventListener("click", () => closeBubble(true));
@@ -2042,6 +2406,12 @@ async function sendChat(question, quote, imageDataUrl = "") {
   };
   chatMessages.push(optimisticUser, streamingMsg);
   renderChat();
+  const sentQuote = quote || "";
+  const sentImage = imageDataUrl || "";
+  const sentBlockId =
+    (pendingChatQuote && (pendingChatQuote.quote === sentQuote || pendingChatQuote.imageDataUrl === sentImage)
+      ? pendingChatQuote.blockId
+      : (selection && selection.blockId)) || undefined;
   try {
     const data = await consumeSse(
       "/api/chat",
@@ -2050,9 +2420,9 @@ async function sendChat(question, quote, imageDataUrl = "") {
         ...(sendingThreadId ? { thread_id: sendingThreadId } : {}),
         title: currentDoc ? currentDoc.title : undefined,
         question: q || fallbackQuestion,
-        quote: quote || undefined,
-        image_data_url: imageDataUrl || undefined,
-        block_id: (quote || imageDataUrl) ? (selection && selection.blockId) || undefined : undefined,
+        quote: sentQuote || undefined,
+        image_data_url: sentImage || undefined,
+        block_id: (sentQuote || sentImage) ? sentBlockId : undefined,
         stream: true,
       },
       {
@@ -2079,6 +2449,9 @@ async function sendChat(question, quote, imageDataUrl = "") {
     if (chatInput.value === inputAtSend) {
       chatInput.value = "";
       persistWorkspaceContext();
+    }
+    if (pendingChatQuote && (pendingChatQuote.quote === sentQuote || pendingChatQuote.imageDataUrl === sentImage)) {
+      clearComposerQuote();
     }
     fetchLibraryData().catch(() => {});
   } catch (e) {
@@ -2112,14 +2485,18 @@ async function sendChat(question, quote, imageDataUrl = "") {
   }
 }
 
-btnChatSend.addEventListener("click", () => sendChat(chatInput.value, ""));
+btnChatSend.addEventListener("click", () => {
+  const attached = pendingChatQuote;
+  sendChat(chatInput.value, attached?.quote || "", attached?.imageDataUrl || "");
+});
 btnChatStop?.addEventListener("click", () => {
   activeStreamController?.abort();
 });
 chatInput.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
-    sendChat(chatInput.value, "");
+    const attached = pendingChatQuote;
+    sendChat(chatInput.value, attached?.quote || "", attached?.imageDataUrl || "");
   }
 });
 
@@ -3015,7 +3392,60 @@ $("btn-courses").addEventListener("click", () => { librarySearch.value = ""; ren
 $("btn-sidebar-fold").addEventListener("click", () => {
   if (isLibraryDrawer()) setLeftRail(false); else document.body.classList.add("library-closed");
 });
-$("btn-document-chat").addEventListener("click", toggleWorkspaceChat);
+async function deleteCourseItem(course) {
+  const ok = await showConfirm(
+    "删除课程",
+    `确定删除课程「${course.title}」？课程内的资料不会被删除，将保留在未分组资料中。`
+  );
+  if (!ok) return;
+  try {
+    const data = await api(`/api/courses/${encodeURIComponent(course.id)}`, { method: "DELETE" });
+    if (activeCourseId === course.id) activeCourseId = "";
+    collapsedCourses.delete(course.id);
+    applyLibrary(data.library);
+    renderLibrary();
+    showToast(`已删除课程「${course.title}」`);
+  } catch (error) {
+    showToast(error.message || "删除课程失败", 5000);
+  }
+}
+
+async function deleteDocumentItem(doc) {
+  const title = doc.title || doc.source_name || "未命名";
+  const ok = await showConfirm(
+    "删除资料",
+    `确定删除资料「${title}」及其笔记与对话记录？`
+  );
+  if (!ok) return;
+  try {
+    const deletingCurrent = doc.id === currentDocId();
+    const data = await api(`/api/documents/${encodeURIComponent(doc.id)}`, { method: "DELETE" });
+    applyLibrary(data.library);
+    if (deletingCurrent) {
+      clearTimeout(notesSaveTimer);
+      clearTimeout(positionTimer);
+      clearTimeout(notesUndoTimer);
+      notesUndoStack = [];
+      ++docToken;
+      closeBubble(true);
+      pdfView.hidden = true;
+      docScroll.classList.remove("is-pdf");
+      clearPdfShell();
+      selectedDocId = "";
+      currentDoc = null;
+      currentContent = null;
+      currentBlocks = [];
+      chatMessages = [];
+      renderChat();
+      showEmpty();
+    }
+    renderLibrary();
+    showToast(`已删除资料「${title}」`);
+  } catch (error) {
+    showToast(error.message || "删除资料失败", 5000);
+  }
+}
+
 $("btn-close-chat").addEventListener("click", () => setRightRail(false));
 $("btn-source-toggle").addEventListener("click", () => {
   document.body.classList.toggle("source-open");

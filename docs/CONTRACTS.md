@@ -74,6 +74,8 @@ data: {"done":true}
 |---|---|
 | GET /api/courses | 返回 `courses`，各课程含 `id/title/created_at/document_ids` |
 | POST /api/courses | JSON `title`，去除两端空白后 1～80 字；返回 `course/library`，无效输入 400 |
+| DELETE /api/courses/<course_id> | 删除课程并解除文档关联（保留资料），返回 `ok/library`；不存在返回 404 |
+| DELETE /api/documents/<doc_id> | 删除资料记录与级联学习记录（不删磁盘原文件），返回 `ok/library`；不存在返回 404 |
 | POST /api/courses/<course_id>/documents | JSON `doc_id`，关联已有文件；同一关联重复提交不复制，课程或文件不存在返回 400 |
 | POST /api/import | 既有上传增加可选 multipart `course_id`；先验证课程，再导入并关联，重复内容继续返回同一文档 ID |
 | GET /api/threads?doc_id=... | 返回该文件的 `threads`，含标题、文档 ID、时间和 `message_count` |

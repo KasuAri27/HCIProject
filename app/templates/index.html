@@ -73,7 +73,7 @@
       <header class="workspace-document-head" id="workspace-document-head">
         <div class="workspace-breadcrumb"><span>课程</span><span aria-hidden="true">›</span><span id="workspace-course-name">全部资料</span><span aria-hidden="true">›</span><span class="crumb" id="topbar-crumb" hidden></span></div>
         <h1 id="workspace-document-title">选择一份资料，开始学习</h1>
-        <div class="workspace-document-meta"><button type="button" id="btn-source-close" class="workspace-source-close" aria-label="关闭原文">返回笔记</button><span id="workspace-document-format">阅读与思考，在同一个空间</span><span class="grow"></span><button type="button" class="icon-btn" id="btn-document-chat" aria-label="切换 AI 对话"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M12 3v14"/></svg></button></div>
+        <div class="workspace-document-meta"><button type="button" id="btn-source-close" class="workspace-source-close" aria-label="关闭原文">返回笔记</button><span id="workspace-document-format">阅读与思考，在同一个空间</span><span class="grow"></span></div>
       </header>
       <div class="version-note" id="doc-version-note" hidden></div>
 
@@ -93,8 +93,18 @@
                 </label>
                 <span class="pdf-controls-sep" aria-hidden="true"></span>
                 <button type="button" id="pdf-zoom-out" class="pdf-ctrl-btn" title="缩小 (-)" aria-label="缩小">−</button>
-                <button type="button" id="pdf-zoom-reset" class="pdf-ctrl-btn pdf-ctrl-scale" title="适应宽度 (0)" aria-label="恢复适应宽度">100%</button>
+                <label class="pdf-zoom-jump">
+                  <input id="pdf-zoom-input" type="text" inputmode="numeric" value="100%" list="pdf-zoom-presets" aria-label="自定义缩放百分比" title="输入 25%～400% 后回车自定义缩放">
+                </label>
+                <datalist id="pdf-zoom-presets">
+                  <option value="75%"></option>
+                  <option value="100%"></option>
+                  <option value="125%"></option>
+                  <option value="150%"></option>
+                  <option value="200%"></option>
+                </datalist>
                 <button type="button" id="pdf-zoom-in" class="pdf-ctrl-btn" title="放大 (+)" aria-label="放大">+</button>
+                <button type="button" id="pdf-zoom-reset" class="pdf-ctrl-btn pdf-ctrl-text" title="适应宽度 (0)" aria-label="恢复适应宽度">适应</button>
                 <span class="pdf-controls-sep" aria-hidden="true"></span>
                 <button type="button" id="pdf-ask-page" class="pdf-ctrl-btn pdf-ctrl-text" title="发送当前整页画面给 AI" aria-label="问本页画面">问本页</button>
                 <button type="button" id="pdf-ask-region" class="pdf-ctrl-btn pdf-ctrl-text" title="在页面上拖出红框，发整页标注图给 AI" aria-label="框选页面区域提问" aria-pressed="false">框选</button>
@@ -136,7 +146,7 @@
     <!-- 右栏：批注 -->
     <aside class="rail rail-right edge-panel" data-edge="right" data-slide-state="open" id="rail-right" aria-label="AI 对话栏">
 
-      <header class="workspace-chat-head"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v11H8l-5 3zM6 7h8M6 10h5"/></svg><span id="workspace-chat-title">AI 对话</span><button type="button" class="icon-btn" id="btn-new-thread" aria-label="新建对话" title="新建对话"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button><button type="button" class="icon-btn" id="btn-close-chat" aria-label="收起 AI 对话"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M12 3v14"/></svg></button></header>
+      <header class="workspace-chat-head"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v11H8l-5 3zM6 7h8M6 10h5"/></svg><span id="workspace-chat-title">AI 对话</span><button type="button" class="icon-btn" id="btn-new-thread" aria-label="新建对话" title="新建对话"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button><button type="button" class="icon-btn" id="btn-close-chat" aria-label="收起 AI 对话" title="收起 AI 对话"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></header>
       <!-- 对话 -->
       <section class="pane is-active" id="pane-chat" role="region" aria-label="AI 对话">
       <!-- 划段气泡：停靠在批注栏顶部 -->
@@ -180,6 +190,14 @@
         <div class="chat-suggestions" id="chat-suggestions" role="group" aria-label="建议提问"></div>
         <div class="composer">
           <div class="workspace-chat-context" id="workspace-chat-context" hidden></div>
+          <div class="chat-quote-chip" id="chat-quote-chip" hidden>
+            <img class="chat-quote-thumb" id="chat-quote-thumb" alt="引用页面缩略图" hidden>
+            <div class="chat-quote-body">
+              <span class="chat-quote-meta" id="chat-quote-meta">引用</span>
+              <span class="chat-quote-text" id="chat-quote-text"></span>
+            </div>
+            <button type="button" id="btn-chat-quote-clear" class="icon-btn" aria-label="移除引用" title="移除引用">×</button>
+          </div>
           <textarea id="chat-input" rows="2" spellcheck="false" placeholder="有疑惑？" aria-label="有疑惑？"></textarea>
           <div class="composer-actions">
             <button type="button" id="btn-chat-stop" class="btn btn-quiet" hidden>停止</button>
@@ -254,6 +272,29 @@
         <button type="button" id="btn-help-close" class="btn btn-primary">知道了</button>
       </div>
     </div>
+  </div>
+
+  <div class="inline-popover" id="inline-select-popover" role="dialog" aria-label="选区操作" hidden>
+    <div class="inline-popover-bar">
+      <button type="button" id="btn-inline-quote" class="inline-pop-btn">引用</button>
+      <button type="button" id="btn-inline-note" class="inline-pop-btn">记入笔记</button>
+      <button type="button" id="btn-inline-annotate" class="inline-pop-btn">批注</button>
+    </div>
+    <div class="inline-annotate-box" id="inline-annotate-box" hidden>
+      <textarea id="inline-annotate-input" rows="2" spellcheck="false" placeholder="写下批注…" aria-label="批注内容"></textarea>
+      <div class="inline-annotate-actions">
+        <button type="button" id="btn-inline-annotate-cancel" class="btn btn-small btn-quiet">取消</button>
+        <button type="button" id="btn-inline-annotate-save" class="btn btn-small btn-primary">保存批注</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="annotation-popover" id="annotation-popover" role="dialog" aria-label="段落批注" hidden>
+    <div class="annotation-popover-head">
+      <span>批注</span>
+      <button type="button" id="btn-annotation-popover-close" class="icon-btn" aria-label="关闭批注">×</button>
+    </div>
+    <div class="annotation-popover-list" id="annotation-popover-list"></div>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

@@ -39,6 +39,7 @@ const ui = () => ({
   pageInput: document.getElementById("pdf-page-input"),
   pageTotal: document.getElementById("pdf-page-total"),
   zoomOut: document.getElementById("pdf-zoom-out"),
+  zoomInput: document.getElementById("pdf-zoom-input"),
   zoomReset: document.getElementById("pdf-zoom-reset"),
   zoomIn: document.getElementById("pdf-zoom-in"),
   askPage: document.getElementById("pdf-ask-page"),
@@ -121,9 +122,19 @@ function updatePageStatus() {
 
 function updateScaleStatus() {
   const el = ui();
-  if (!el.zoomReset) return;
+  if (!el.zoomInput || document.activeElement === el.zoomInput) return;
   const pct = Math.round((viewer?.currentScale || 1) * 100);
-  el.zoomReset.textContent = `${pct}%`;
+  el.zoomInput.value = `${pct}%`;
+}
+
+function setScalePercent(percent) {
+  if (!viewer || !currentPdf) return false;
+  const num = Number(percent);
+  if (!Number.isFinite(num)) return false;
+  const clamped = Math.max(25, Math.min(400, Math.round(num)));
+  viewer.currentScale = clamped / 100;
+  updateScaleStatus();
+  return true;
 }
 
 function fitWidth() {
@@ -161,6 +172,27 @@ function bindReader() {
   el.zoomIn?.addEventListener("click", () => zoom(1.15));
   el.zoomOut?.addEventListener("click", () => zoom(1 / 1.15));
   el.zoomReset?.addEventListener("click", () => fitWidth());
+  const commitZoomInput = () => {
+    if (!el.zoomInput || !currentPdf) return;
+    const raw = String(el.zoomInput.value || "").replace(/%/g, "").trim();
+    const parsed = Number.parseFloat(raw);
+    if (!Number.isFinite(parsed) || !setScalePercent(parsed)) {
+      const pct = Math.round((viewer?.currentScale || 1) * 100);
+      el.zoomInput.value = `${pct}%`;
+    } else {
+      const pct = Math.round((viewer?.currentScale || 1) * 100);
+      el.zoomInput.value = `${pct}%`;
+    }
+  };
+  el.zoomInput?.addEventListener("focus", () => el.zoomInput.select());
+  el.zoomInput?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      commitZoomInput();
+      el.zoomInput.blur();
+    }
+  });
+  el.zoomInput?.addEventListener("change", commitZoomInput);
   el.askPage?.addEventListener("click", () => {
     const page = viewer?.currentPageNumber || 1;
     const imageDataUrl = capturePageImage(page);
@@ -224,7 +256,13 @@ function bindReader() {
       h: h / rect.height,
     });
     if (imageDataUrl) {
-      window.dispatchEvent(new CustomEvent("learning:pdf-capture", { detail: { page, imageDataUrl, mode: "region" } }));
+      const anchorRect = {
+        left: rect.left + Math.min(x1, x2),
+        top: rect.top + Math.min(y1, y2),
+        right: rect.left + Math.max(x1, x2),
+        bottom: rect.top + Math.max(y1, y2),
+      };
+      window.dispatchEvent(new CustomEvent("learning:pdf-capture", { detail: { page, imageDataUrl, mode: "region", anchorRect } }));
     }
   });
   document.addEventListener("keydown", (event) => {
@@ -306,6 +344,10 @@ export async function loadPdf(url) {
       updatePageStatus();
       updateScaleStatus();
       if (el.controls) el.controls.hidden = false;
+      window.dispatchEvent(new CustomEvent("learning:pdf-rendered"));
+    });
+    eventBus.on("pagerendered", () => {
+      window.dispatchEvent(new CustomEvent("learning:pdf-rendered"));
     });
     eventBus.on("scalechanging", () => {
       updateScaleStatus();
