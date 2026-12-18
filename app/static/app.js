@@ -3134,7 +3134,7 @@ function syncNotesValueFromEditor() {
   notesContentEl.value = md;
   notesDirty = true;
   if (btnNotesExport) btnNotesExport.disabled = !currentDocId() || !md.trim();
-  scheduleNotesUndoCapture();
+  beginNotesEdit();
   scheduleNotesSave();
 }
 
@@ -3427,6 +3427,7 @@ btnNotesExport.addEventListener("click", exportNotes);
 notesContentEl.addEventListener("input", () => {
   beginNotesEdit();
   notesDirty = true;
+  syncNotesEditorFromValue();
   if (btnNotesExport) {
     btnNotesExport.disabled = !(notesContentEl.value || "").trim();
   }

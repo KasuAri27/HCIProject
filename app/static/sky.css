@@ -93,6 +93,10 @@
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
   #knowledge-sky .ks-dropdown { position: relative; }
+  #knowledge-sky .ks-course-native {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    opacity: 0; pointer-events: none; margin: 0; border: 0;
+  }
   #knowledge-sky .ks-dropdown-trigger {
     display: inline-flex; align-items: center; gap: 8px;
     min-height: 34px; max-width: 240px; padding: 5px 12px 5px 14px;
@@ -209,8 +213,8 @@
   #knowledge-sky .ks-node-action:focus-visible { outline: 2px solid var(--ks-brass); outline-offset: 2px; }
   #knowledge-sky .ks-error { position: absolute; z-index: 4; inset: 50% 0 auto; text-align: center; color: var(--ks-muted); }
 
-  /* 聚光灯新手引导层 */
-  #knowledge-sky .ks-tour { position: fixed; inset: 0; z-index: 60; pointer-events: auto; }
+  /* 聚光灯新手引导层：遮罩层不拦截画布/顶栏点击，仅引导卡片本身响应按钮点击 */
+  #knowledge-sky .ks-tour { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
   #knowledge-sky .ks-tour-ring {
     position: fixed; border-radius: 12px;
     border: 2px solid rgba(246, 223, 176, 0.92);
@@ -223,6 +227,7 @@
     padding: 14px 16px; border-radius: 12px;
     background: #0c1a2a; border: 1px solid rgba(216, 184, 122, 0.48);
     color: #eaf2f7; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+    pointer-events: auto;
   }
   #knowledge-sky .ks-tour-step { font-size: 11px; color: #d8b87a; margin-bottom: 4px; }
   #knowledge-sky .ks-tour-title { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: #fff; }
