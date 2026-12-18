@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS annotations (
     quote        TEXT NOT NULL,
     note         TEXT NOT NULL DEFAULT '',
     color        TEXT NOT NULL DEFAULT 'amber',
+    anchor_json  TEXT NOT NULL DEFAULT '',
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL
 );
@@ -239,6 +240,30 @@ CREATE TABLE IF NOT EXISTS app_state (
     key   TEXT PRIMARY KEY,
     value TEXT
 );
+
+CREATE TABLE IF NOT EXISTS vocab_items (
+    id             TEXT PRIMARY KEY,
+    word           TEXT NOT NULL,
+    word_key       TEXT NOT NULL UNIQUE,
+    phonetic       TEXT NOT NULL DEFAULT '',
+    part_of_speech TEXT NOT NULL DEFAULT '',
+    roots          TEXT NOT NULL DEFAULT '',
+    meaning        TEXT NOT NULL DEFAULT '',
+    example        TEXT NOT NULL DEFAULT '',
+    source_doc_id  TEXT NOT NULL DEFAULT '',
+    source_quote   TEXT NOT NULL DEFAULT '',
+    mastered       INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vocab_updated ON vocab_items(mastered, updated_at);
+
+CREATE TABLE IF NOT EXISTS sky_graphs (
+    course_id    TEXT PRIMARY KEY,
+    fingerprint  TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);
 """
 
 
@@ -314,6 +339,7 @@ def init_db() -> None:
             if added_render:
                 _backup_database(conn, "phase4-render")
             _ensure_column(conn, "chat_messages", "thread_id", "TEXT REFERENCES chat_threads(id)")
+            _ensure_column(conn, "annotations", "anchor_json", "TEXT NOT NULL DEFAULT ''")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_thread ON chat_messages(thread_id, created_at)")
             # 稳定的默认会话 ID 使重复初始化不会复制历史对话；原消息 ID/时间不变。
             legacy = conn.execute(
@@ -1072,6 +1098,11 @@ def list_annotations(doc_id: str, version_id: Optional[str] = None) -> list[dict
     for annotation in annotations:
         if annotation.get("color") not in ANNOTATION_COLORS:
             annotation["color"] = "amber"
+        raw_anchor = annotation.get("anchor_json") or ""
+        try:
+            annotation["anchor"] = json.loads(raw_anchor) if raw_anchor else None
+        except (ValueError, TypeError):
+            annotation["anchor"] = None
     return annotations
 
 
@@ -1084,6 +1115,7 @@ def create_annotation(
     quote: str,
     note: str = "",
     color: str = "amber",
+    anchor: Optional[dict] = None,
 ) -> dict:
     block = get_block(doc_id, block_id, version_id)
     if block is None:
@@ -1095,10 +1127,11 @@ def create_annotation(
         raise ValueError("标注颜色无效")
     annotation_id = _uid()
     now = _now()
+    anchor_json = json.dumps(anchor, ensure_ascii=False) if isinstance(anchor, dict) else ""
     with _conn() as conn:
         conn.execute(
             "INSERT INTO annotations(id, document_id, version_id, block_id, start_offset, end_offset, "
-            "quote, note, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "quote, note, color, anchor_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 annotation_id,
                 doc_id,
@@ -1109,12 +1142,15 @@ def create_annotation(
                 quote,
                 note or "",
                 color,
+                anchor_json,
                 now,
                 now,
             ),
         )
         row = conn.execute("SELECT * FROM annotations WHERE id = ?", (annotation_id,)).fetchone()
-    return dict(row)
+    item = dict(row)
+    item["anchor"] = anchor if isinstance(anchor, dict) else None
+    return item
 
 
 def update_annotation(annotation_id: str, note: Optional[str] = None, color: Optional[str] = None) -> Optional[dict]:
@@ -1503,4 +1539,165 @@ def delete_course(course_id: str) -> bool:
     """删除课程本身并解除关联，课程下文档保留在未分组资料中。"""
     with _conn() as conn:
         cur = conn.execute("DELETE FROM courses WHERE id = ?", (course_id,))
+    return cur.rowcount > 0
+
+
+# ------------------------------------------------------------
+# 英语词汇本（学习工具）与 AI 星空图缓存
+# ------------------------------------------------------------
+def list_vocab() -> list[dict]:
+    """按未掌握优先、最近更新倒序返回全部生词记录。"""
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM vocab_items ORDER BY mastered ASC, updated_at DESC, created_at DESC"
+        ).fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["mastered"] = bool(item.get("mastered"))
+        result.append(item)
+    return result
+
+
+def upsert_vocab_items(items: list[dict]) -> list[dict]:
+    """批量写入或更新词汇条目，按小写去重键合并，返回本次写入/更新后的条目列表。"""
+    now = _now()
+    saved_keys: list[str] = []
+    with _conn() as conn:
+        for raw in items:
+            word = str(raw.get("word") or "").strip()
+            if not word:
+                continue
+            word_key = word.lower()
+            phonetic = str(raw.get("phonetic") or "").strip()[:120]
+            part_of_speech = str(raw.get("part_of_speech") or "").strip()[:80]
+            roots = str(raw.get("roots") or "").strip()[:400]
+            meaning = str(raw.get("meaning") or "").strip()[:600]
+            example = str(raw.get("example") or "").strip()[:600]
+            source_doc_id = str(raw.get("source_doc_id") or "").strip()[:80]
+            source_quote = str(raw.get("source_quote") or "").strip()[:400]
+            existing = conn.execute(
+                "SELECT id FROM vocab_items WHERE word_key = ?", (word_key,)
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    "UPDATE vocab_items SET word=?, phonetic=?, part_of_speech=?, roots=?, "
+                    "meaning=?, example=?, source_doc_id=CASE WHEN ?!='' THEN ? ELSE source_doc_id END, "
+                    "source_quote=CASE WHEN ?!='' THEN ? ELSE source_quote END, updated_at=? "
+                    "WHERE word_key=?",
+                    (
+                        word[:100],
+                        phonetic,
+                        part_of_speech,
+                        roots,
+                        meaning,
+                        example,
+                        source_doc_id,
+                        source_doc_id,
+                        source_quote,
+                        source_quote,
+                        now,
+                        word_key,
+                    ),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO vocab_items(id, word, word_key, phonetic, part_of_speech, roots, "
+                    "meaning, example, source_doc_id, source_quote, mastered, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+                    (
+                        _uid(),
+                        word[:100],
+                        word_key,
+                        phonetic,
+                        part_of_speech,
+                        roots,
+                        meaning,
+                        example,
+                        source_doc_id,
+                        source_quote,
+                        now,
+                        now,
+                    ),
+                )
+            saved_keys.append(word_key)
+        if not saved_keys:
+            return []
+        placeholders = ",".join("?" for _ in saved_keys)
+        rows = conn.execute(
+            f"SELECT * FROM vocab_items WHERE word_key IN ({placeholders})",
+            saved_keys,
+        ).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        item["mastered"] = bool(item.get("mastered"))
+        out.append(item)
+    return out
+
+
+def update_vocab_item(vocab_id: str, mastered: Optional[bool] = None) -> Optional[dict]:
+    """更新词汇掌握状态。"""
+    if mastered is None:
+        return None
+    with _conn() as conn:
+        conn.execute(
+            "UPDATE vocab_items SET mastered = ?, updated_at = ? WHERE id = ?",
+            (1 if mastered else 0, _now(), vocab_id),
+        )
+        row = conn.execute("SELECT * FROM vocab_items WHERE id = ?", (vocab_id,)).fetchone()
+    if row is None:
+        return None
+    item = dict(row)
+    item["mastered"] = bool(item.get("mastered"))
+    return item
+
+
+def delete_vocab_item(vocab_id: str) -> bool:
+    """删除单条词汇记录。"""
+    with _conn() as conn:
+        cur = conn.execute("DELETE FROM vocab_items WHERE id = ?", (vocab_id,))
+    return cur.rowcount > 0
+
+
+def get_sky_graph(course_id: str) -> Optional[dict]:
+    """读取课程的 AI 知识星空图缓存。"""
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT course_id, fingerprint, payload_json, updated_at FROM sky_graphs WHERE course_id = ?",
+            (course_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    try:
+        payload = json.loads(row["payload_json"])
+    except (ValueError, TypeError):
+        return None
+    return {
+        "course_id": row["course_id"],
+        "fingerprint": row["fingerprint"],
+        "payload": payload,
+        "updated_at": row["updated_at"],
+    }
+
+
+def save_sky_graph(course_id: str, fingerprint: str, payload: dict) -> dict:
+    """保存或覆盖课程的 AI 知识星空图缓存。"""
+    now = _now()
+    encoded = json.dumps(payload, ensure_ascii=False)
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO sky_graphs(course_id, fingerprint, payload_json, updated_at) "
+            "VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(course_id) DO UPDATE SET "
+            "fingerprint = excluded.fingerprint, payload_json = excluded.payload_json, updated_at = excluded.updated_at",
+            (course_id, fingerprint, encoded, now),
+        )
+    return {"course_id": course_id, "fingerprint": fingerprint, "payload": payload, "updated_at": now}
+
+
+def delete_sky_graph(course_id: str) -> bool:
+    """清除指定课程的 AI 知识星空图缓存。"""
+    with _conn() as conn:
+        cur = conn.execute("DELETE FROM sky_graphs WHERE course_id = ?", (course_id,))
     return cur.rowcount > 0

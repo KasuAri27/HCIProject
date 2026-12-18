@@ -7,9 +7,25 @@
   const canvas = $("canvas");
   const stage = $(".ks-sky");
   const picker = $("select");
+  const courseTrigger = $("#ks-course-trigger");
+  const courseLabel = $("#ks-course-label");
+  const courseBadge = $("#ks-course-badge");
+  const courseMenu = $("#ks-course-menu");
   const labels = $(".ks-labels");
   const progressLabel = $(".ks-progress");
+  const nodePanel = $("#ks-node-panel");
+  const nodeSummary = $("#ks-node-summary");
   const nodeAction = $(".ks-node-action");
+  const aiGenBtn = $("#ks-ai-generate");
+  const tourReplayBtn = $("#ks-tour-replay");
+  const tourEl = $("#ks-tour");
+  const tourRing = $("#ks-tour-ring");
+  const tourCard = $("#ks-tour-card");
+  const tourStepEl = $("#ks-tour-step");
+  const tourTitleEl = $("#ks-tour-title");
+  const tourDescEl = $("#ks-tour-desc");
+  const tourSkipBtn = $("#ks-tour-skip");
+  const tourNextBtn = $("#ks-tour-next");
   const error = $(".ks-error");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   let THREE, renderer, post = null;
@@ -101,32 +117,38 @@
     ["最大似然估计", null, null, [7, 5], 0],
     ["假设检验", null, null, [9, 12], 0],
   ] }];
+  function mapApiCourses(payload) {
+    if (!Array.isArray(payload?.courses) || !payload.courses.length) return sampleCourses;
+    return payload.courses.map(course => ({
+      id: course.id || "",
+      name: course.name,
+      source: "library",
+      mode: course.mode || "auto",
+      stale: Boolean(course.stale),
+      concepts: course.nodes.map(node => [
+        node.name, null, null, node.prereqs || [], node.progress || 0, Boolean(node.mastered),
+      ]),
+      meta: course.nodes.map(node => ({
+        docId: node.doc_id || "",
+        docTitle: node.doc_title || "",
+        blockId: node.block_id || "",
+        kind: node.kind || "chapter",
+        summary: node.summary || "",
+      })),
+    }));
+  }
   // 优先从 /api/sky 读取真实课程与章节图谱；空库或接口异常时平滑回退到内置样例。
   let courses = sampleCourses;
   try {
     const response = await fetch("/api/sky", { headers: { Accept: "application/json" } });
     if (response.ok) {
-      const payload = await response.json();
-      if (Array.isArray(payload.courses) && payload.courses.length) {
-        courses = payload.courses.map(course => ({
-          name: course.name,
-          source: "library",
-          concepts: course.nodes.map(node => [
-            node.name, null, null, node.prereqs || [], node.progress || 0, Boolean(node.mastered),
-          ]),
-          meta: course.nodes.map(node => ({
-            docId: node.doc_id || "",
-            docTitle: node.doc_title || "",
-            blockId: node.block_id || "",
-            kind: node.kind || "chapter",
-          })),
-        }));
-      }
+      courses = mapApiCourses(await response.json());
     }
   } catch (cause) {
     console.warn("读取真实课程星空失败，已回退内置样例", cause);
   }
   const maxEdges = Math.max(1, ...courses.map(({ concepts }) => concepts.reduce((sum, node) => sum + node[3].length, 0)));
+  let currentCourseIndex = 0;
   // 当前课程的数据；切换课程时由 loadCourse 重新赋值
   let concepts = [], nodeMeta = [], edges = [], adjacency = [], reachable = new Set(), positions = [];
   const displayName = id => concepts[id][4] > 0 || reachable.has(id) ? concepts[id][0] : "???";
@@ -750,7 +772,7 @@
   };
   function lineMaterial(color, alpha, flow) {
     return new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
       uniforms: { ...shared, uColor: { value: new THREE.Color(color) }, uAlpha: { value: alpha }, uFlow: { value: flow } },
       vertexShader: `
         attribute float aS;
@@ -783,18 +805,17 @@
     });
   }
   const ARC_STEPS = 20;
-  function linesWithCapacity(segmentCount, material) {
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segmentCount * 6), 3));
-    geometry.setAttribute("aS", new THREE.BufferAttribute(new Float32Array(segmentCount * 2), 1));
-    geometry.setAttribute("aDim", new THREE.BufferAttribute(new Float32Array(segmentCount * 2).fill(1), 1));
-    const lines = new THREE.LineSegments(geometry, material);
-    lines.frustumCulled = false;
-    scene.add(lines);
-    return lines;
+  // 节点连线改为纯三角面细管 Mesh（绕开 Windows ANGLE 下动态 gl.LINES 偶发顶点乱飞伪影）。
+  function createEdgeMesh(material, thickness) {
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    mesh.userData.thickness = thickness;
+    scene.add(mesh);
+    return mesh;
   }
-  const mutedLines = linesWithCapacity(maxEdges * ARC_STEPS, lineMaterial("#4f9bb0", 0.4, 0));
-  const activeLines = linesWithCapacity(maxEdges * ARC_STEPS, lineMaterial("#f0cf8b", 0.8, 1));
+  const mutedLines = createEdgeMesh(lineMaterial("#4f9bb0", 0.46, 0), 0.0045);
+  const activeLines = createEdgeMesh(lineMaterial("#f0cf8b", 0.85, 1), 0.0072);
 
   // 两点之间：方向沿大圆弧插值、半径线性插值；与原点相连的边保持直线（辐条）
   function arcPoint(a, b, t, out) {
@@ -904,36 +925,91 @@
     return hop === 1 ? (learned ? 0.15 : 0.105) : (learned ? 0.08 : 0.058);
   }
 
-  function fillLines(lines, list) {
-    const position = lines.geometry.attributes.position;
-    const along = lines.geometry.attributes.aS;
-    const dimmed = lines.geometry.attributes.aDim;
-    let vertex = 0;
-    const previous = new THREE.Vector3(), point = new THREE.Vector3();
+  function fillLines(mesh, list) {
+    if (!list.length) {
+      mesh.visible = false;
+      return;
+    }
+    const r = mesh.userData.thickness || 0.0055;
+    const sides = 3;
+    const posArr = [];
+    const sArr = [];
+    const dimArr = [];
+    const pts = [];
+    const sVals = [];
+    const tang = new THREE.Vector3();
+    const refUp = new THREE.Vector3();
+    const uVec = new THREE.Vector3();
+    const vVec = new THREE.Vector3();
+    const ringA = Array.from({ length: sides }, () => new THREE.Vector3());
+    const ringB = Array.from({ length: sides }, () => new THREE.Vector3());
+    const angles = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3];
+    const cosA = angles.map(Math.cos);
+    const sinA = angles.map(Math.sin);
+    const pushVert = (v, s, d) => {
+      posArr.push(v.x, v.y, v.z);
+      sArr.push(s);
+      dimArr.push(d);
+    };
+
     for (const [from, to] of list) {
       const a = current[from], b = current[to];
+      if (!a || !b) continue;
       const chord = a.distanceTo(b);
-      // 两端按节点半径内缩，线不会钻进水体或压住数字
-      const start = radius[from] * 1.2 / chord, end = 1 - radius[to] * 1.2 / chord;
+      if (!(chord > 1e-4)) continue;
+      const start = (radius[from] * 1.2) / chord;
+      const end = 1 - (radius[to] * 1.2) / chord;
       if (!(end - start > 0.03)) continue;
-      // 平方让远处的边比远处的节点淡得更快，不会有长线横穿整个画面
       const dim = Math.min(fade[from], fade[to]) ** 2;
+      pts.length = 0;
+      sVals.length = 0;
       let travelled = start * chord;
-      arcPoint(a, b, start, previous);
-      for (let step = 1; step <= ARC_STEPS; step++) {
-        arcPoint(a, b, start + (end - start) * step / ARC_STEPS, point);
-        position.setXYZ(vertex, previous.x, previous.y, previous.z);
-        along.setX(vertex, travelled);
-        dimmed.setX(vertex++, dim);
-        travelled += previous.distanceTo(point);
-        position.setXYZ(vertex, point.x, point.y, point.z);
-        along.setX(vertex, travelled);
-        dimmed.setX(vertex++, dim);
-        previous.copy(point);
+      for (let step = 0; step <= ARC_STEPS; step++) {
+        const p = new THREE.Vector3();
+        arcPoint(a, b, start + ((end - start) * step) / ARC_STEPS, p);
+        if (step > 0) travelled += pts[step - 1].distanceTo(p);
+        pts.push(p);
+        sVals.push(travelled);
+      }
+      for (let step = 0; step < ARC_STEPS; step++) {
+        const p0 = pts[step];
+        const p1 = pts[step + 1];
+        tang.subVectors(p1, p0);
+        if (tang.lengthSq() < 1e-10) continue;
+        tang.normalize();
+        if (Math.abs(tang.y) < 0.9) refUp.set(0, 1, 0);
+        else refUp.set(1, 0, 0);
+        uVec.crossVectors(tang, refUp).normalize();
+        vVec.crossVectors(tang, uVec).normalize();
+        for (let k = 0; k < sides; k++) {
+          ringA[k].copy(p0).addScaledVector(uVec, r * cosA[k]).addScaledVector(vVec, r * sinA[k]);
+          ringB[k].copy(p1).addScaledVector(uVec, r * cosA[k]).addScaledVector(vVec, r * sinA[k]);
+        }
+        const s0 = sVals[step];
+        const s1 = sVals[step + 1];
+        for (let k = 0; k < sides; k++) {
+          const kn = (k + 1) % sides;
+          pushVert(ringA[k], s0, dim);
+          pushVert(ringB[k], s1, dim);
+          pushVert(ringB[kn], s1, dim);
+          pushVert(ringA[k], s0, dim);
+          pushVert(ringB[kn], s1, dim);
+          pushVert(ringA[kn], s0, dim);
+        }
       }
     }
-    lines.geometry.setDrawRange(0, vertex);
-    position.needsUpdate = along.needsUpdate = dimmed.needsUpdate = true;
+
+    if (!posArr.length) {
+      mesh.visible = false;
+      return;
+    }
+    const nextGeo = new THREE.BufferGeometry();
+    nextGeo.setAttribute("position", new THREE.Float32BufferAttribute(posArr, 3));
+    nextGeo.setAttribute("aS", new THREE.Float32BufferAttribute(sArr, 1));
+    nextGeo.setAttribute("aDim", new THREE.Float32BufferAttribute(dimArr, 1));
+    mesh.geometry.dispose();
+    mesh.geometry = nextGeo;
+    mesh.visible = true;
   }
   function updateEdges() {
     const muted = [], active = [];
@@ -1114,7 +1190,15 @@
     progressLabel.textContent = `${displayName(selected)}，学习进度 ${concepts[selected][4]}%${concepts[selected][5] ? "，已掌握" : ""}`;
     if (nodeAction) {
       const meta = nodeMeta[selected];
-      if (meta && meta.docId && !isLocked(selected)) {
+      const hasAction = Boolean(meta && meta.docId && !isLocked(selected));
+      const hasSummary = Boolean(meta && meta.summary && !isLocked(selected));
+      if (hasSummary && nodeSummary) {
+        nodeSummary.textContent = meta.summary;
+        nodeSummary.hidden = false;
+      } else if (nodeSummary) {
+        nodeSummary.hidden = true;
+      }
+      if (hasAction) {
         const params = new URLSearchParams({ doc: meta.docId });
         if (meta.blockId) params.set("block", meta.blockId);
         nodeAction.href = `/?${params.toString()}`;
@@ -1123,21 +1207,88 @@
       } else {
         nodeAction.hidden = true;
       }
+      if (nodePanel) nodePanel.hidden = !(hasAction || hasSummary);
     }
     updateEdges();
     labelsDirty = true;
     wake();
   }
 
+  function updateAiButtonState() {
+    if (!aiGenBtn) return;
+    const course = courses[currentCourseIndex];
+    const isLibrary = Boolean(course && course.source === "library");
+    aiGenBtn.disabled = !isLibrary;
+    if (!isLibrary) {
+      aiGenBtn.textContent = "导入资料后可用 AI";
+    } else if (course.mode === "ai") {
+      aiGenBtn.textContent = course.stale ? "AI 更新图谱" : "AI 重新抽取";
+    } else {
+      aiGenBtn.textContent = "AI 生成图谱";
+    }
+  }
+
+  function closeCourseMenu() {
+    if (courseMenu) courseMenu.hidden = true;
+    if (courseTrigger) courseTrigger.setAttribute("aria-expanded", "false");
+  }
+
+  function renderCourseDropdown() {
+    picker.replaceChildren(...courses.map((course, index) => new Option(course.name, index)));
+    picker.value = String(currentCourseIndex);
+    const active = courses[currentCourseIndex] || courses[0];
+    if (courseLabel && active) courseLabel.textContent = active.name;
+    if (courseBadge && active) {
+      if (active.source !== "library") {
+        courseBadge.textContent = "示例";
+        courseBadge.className = "ks-dropdown-badge";
+        courseBadge.hidden = false;
+      } else if (active.mode === "ai") {
+        courseBadge.textContent = "AI";
+        courseBadge.className = "ks-dropdown-badge is-ai";
+        courseBadge.hidden = false;
+      } else {
+        courseBadge.textContent = "章节";
+        courseBadge.className = "ks-dropdown-badge";
+        courseBadge.hidden = false;
+      }
+    }
+    if (!courseMenu) return;
+    courseMenu.replaceChildren();
+    courses.forEach((course, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = idx === currentCourseIndex ? "ks-dropdown-option is-active" : "ks-dropdown-option";
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", String(idx === currentCourseIndex));
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = course.name;
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "ks-dropdown-opt-meta";
+      const count = Math.max(0, (course.concepts?.length || 1) - 1);
+      const tag = course.source !== "library" ? "示例" : course.mode === "ai" ? "AI" : "章节";
+      metaSpan.textContent = `${tag} · ${count}点`;
+      btn.append(nameSpan, metaSpan);
+      btn.addEventListener("click", () => {
+        closeCourseMenu();
+        loadCourse(idx);
+      });
+      courseMenu.appendChild(btn);
+    });
+  }
+
   // 载入一门课程：释放旧节点的材质，重建位置、连线与标签，并重播入场动画
   function loadCourse(index) {
+    currentCourseIndex = Math.max(0, Math.min(index, courses.length - 1));
+    renderCourseDropdown();
+    updateAiButtonState();
     for (const { group, marker } of records) {
       scene.remove(group);
       marker.remove();
       group.traverse(object => object.material?.dispose());
     }
-    ({ concepts } = courses[index]);
-    nodeMeta = courses[index].meta || [];
+    ({ concepts } = courses[currentCourseIndex]);
+    nodeMeta = courses[currentCourseIndex].meta || [];
     // 边的方向是「前置 → 后续」，流光沿这个方向移动
     edges = concepts.flatMap((node, to) => node[3].map(from => [from, to]));
     adjacency = concepts.map(() => new Set());
@@ -1176,8 +1327,128 @@
     raycaster.setFromCamera(pointer, camera);
     return raycaster.intersectObjects(pickTargets, false)[0];
   }
-  picker.replaceChildren(...courses.map((course, index) => new Option(course.name, index)));
+  renderCourseDropdown();
   picker.addEventListener("change", () => loadCourse(Number(picker.value)));
+  courseTrigger?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (!courseMenu) return;
+    const willOpen = courseMenu.hidden;
+    courseMenu.hidden = !willOpen;
+    courseTrigger.setAttribute("aria-expanded", String(willOpen));
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (courseMenu && !courseMenu.hidden && !event.target.closest("#ks-dropdown")) {
+      closeCourseMenu();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && courseMenu && !courseMenu.hidden) closeCourseMenu();
+  });
+
+  aiGenBtn?.addEventListener("click", async () => {
+    const course = courses[currentCourseIndex];
+    if (!course || course.source !== "library") return;
+    aiGenBtn.disabled = true;
+    aiGenBtn.textContent = "AI 抽取中…";
+    error.hidden = true;
+    try {
+      const res = await fetch("/api/sky/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ course_id: course.id || "" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "AI 生成图谱失败");
+      courses = mapApiCourses(data);
+      const nextIdx = Math.max(0, courses.findIndex((c) => c.id === course.id));
+      loadCourse(nextIdx);
+    } catch (cause) {
+      error.textContent = cause.message || "AI 生成图谱失败";
+      error.hidden = false;
+      setTimeout(() => { error.hidden = true; }, 4500);
+      updateAiButtonState();
+    }
+  });
+
+  // 聚光灯新手引导：依次高亮核心控件，支持随时跳过或重看。
+  const TOUR_KEY = "learning_sky_tour_done_v1";
+  const tourSteps = [
+    {
+      selector: "#ks-course-trigger",
+      title: "切换课程星图",
+      desc: "一门课程对应一份独立星空图，点这里切换你的课程。",
+    },
+    {
+      selector: "#ks-ai-generate",
+      title: "AI 跨章节提炼知识点",
+      desc: "点击即可由 AI 通读整本资料，跨章节抽取核心概念与前置依赖关系。",
+    },
+    {
+      selector: "canvas",
+      title: "旋转探索 & 点击跳回原文",
+      desc: "拖动旋转 3D 星空球，点击任意节点查看简介并一键跳回工作台对应章节。",
+    },
+    {
+      selector: ".ks-legend",
+      title: "学习进度自动点亮",
+      desc: "你在工作台的阅读、记笔记与理解自评会自动更新节点水位与光晕状态。",
+    },
+  ];
+  let tourIndex = -1;
+
+  function closeTour(markDone = true) {
+    tourIndex = -1;
+    if (tourEl) tourEl.hidden = true;
+    if (markDone) {
+      try { localStorage.setItem(TOUR_KEY, "1"); } catch (_e) { /* 忽略隐私模式 */ }
+    }
+  }
+
+  function showTourStep(idx) {
+    if (!tourEl || !tourRing || !tourCard) return;
+    if (idx < 0 || idx >= tourSteps.length) {
+      closeTour(true);
+      return;
+    }
+    tourIndex = idx;
+    const step = tourSteps[idx];
+    const target = root.querySelector(step.selector);
+    const rect = target ? target.getBoundingClientRect() : { left: 40, top: 80, width: 220, height: 60 };
+    const pad = step.selector === "canvas" ? -Math.min(rect.width, rect.height) * 0.22 : 6;
+    const rx = Math.max(8, rect.left - pad);
+    const ry = Math.max(8, rect.top - pad);
+    const rw = Math.max(80, Math.min(window.innerWidth - rx - 8, rect.width + pad * 2));
+    const rh = Math.max(36, Math.min(window.innerHeight - ry - 8, rect.height + pad * 2));
+    tourRing.style.left = `${Math.round(rx)}px`;
+    tourRing.style.top = `${Math.round(ry)}px`;
+    tourRing.style.width = `${Math.round(rw)}px`;
+    tourRing.style.height = `${Math.round(rh)}px`;
+
+    tourStepEl.textContent = `引导 ${idx + 1} / ${tourSteps.length}`;
+    tourTitleEl.textContent = step.title;
+    tourDescEl.textContent = step.desc;
+    tourNextBtn.textContent = idx === tourSteps.length - 1 ? "开始探索" : "下一步";
+    tourEl.hidden = false;
+
+    const cw = tourCard.offsetWidth || 280;
+    const ch = tourCard.offsetHeight || 150;
+    let cx = rx + rw / 2 - cw / 2;
+    cx = Math.max(12, Math.min(window.innerWidth - cw - 12, cx));
+    let cy = ry + rh + 14;
+    if (cy + ch > window.innerHeight - 12) cy = Math.max(12, ry - ch - 14);
+    tourCard.style.left = `${Math.round(cx)}px`;
+    tourCard.style.top = `${Math.round(cy)}px`;
+  }
+
+  tourSkipBtn?.addEventListener("click", () => closeTour(true));
+  tourNextBtn?.addEventListener("click", () => showTourStep(tourIndex + 1));
+  tourReplayBtn?.addEventListener("click", () => showTourStep(0));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && tourIndex >= 0) closeTour(true);
+  });
+  window.addEventListener("resize", () => {
+    if (tourIndex >= 0) showTourStep(tourIndex);
+  });
   // 键盘：方向键依次切换节点，Home 或 Esc 回到全景
   canvas.addEventListener("keydown", event => {
     if (event.key === "Home" || event.key === "Escape") {
@@ -1255,4 +1526,11 @@
   new ResizeObserver(resize).observe(stage);
   resize();
   root.dataset.renderer = composer ? "three-webgl-bloom" : "three-webgl";
+  try {
+    if (localStorage.getItem(TOUR_KEY) !== "1") {
+      setTimeout(() => showTourStep(0), 320);
+    }
+  } catch (_e) {
+    /* 忽略隐私模式 */
+  }
 })();

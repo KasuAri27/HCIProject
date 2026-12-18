@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>学习助手</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='vendor/katex/katex.min.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='20261217b') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='pages.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='workspace-menu.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='vendor/pdfjs/web/pdf_viewer.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='course-workspace.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='course-workspace.css', v='20261217b') }}">
 </head>
 <body>
 
@@ -135,7 +135,16 @@
         <div class="pane-scroll">
           <p class="empty" id="notes-empty">选择一份资料</p>
           <div id="notes-layout" hidden>
-            <textarea id="notes-content" class="notes-area" spellcheck="false" aria-label="笔记正文" placeholder="开始写笔记…"></textarea>
+            <div class="notes-toolbar" id="notes-toolbar" role="toolbar" aria-label="笔记格式">
+              <div class="notes-toolbar-group">
+                <button type="button" class="notes-fmt-btn" data-note-fmt="bold" title="加粗选中文字"><strong>B</strong></button>
+                <button type="button" class="notes-fmt-btn" data-note-fmt="highlight" title="高亮选中文字">高亮</button>
+                <button type="button" class="notes-fmt-btn" data-note-fmt="heading" title="切换小标题">H</button>
+                <button type="button" class="notes-fmt-btn" data-note-fmt="list" title="切换无序列表">•</button>
+              </div>
+            </div>
+            <div id="notes-editor" class="notes-editor markdown" contenteditable="true" spellcheck="false" role="textbox" aria-multiline="true" aria-label="笔记正文" data-placeholder="开始写笔记…"></div>
+            <textarea id="notes-content" class="notes-area notes-sr-sync" spellcheck="false" aria-label="笔记源码" tabindex="-1"></textarea>
           </div>
         </div>
       </section>
@@ -284,6 +293,7 @@
       <button type="button" id="btn-inline-quote" class="inline-pop-btn">引用</button>
       <button type="button" id="btn-inline-note" class="inline-pop-btn">记入笔记</button>
       <button type="button" id="btn-inline-annotate" class="inline-pop-btn">批注</button>
+      <button type="button" id="btn-inline-vocab" class="inline-pop-btn">入词库</button>
     </div>
     <div class="inline-annotate-box" id="inline-annotate-box" hidden>
       <textarea id="inline-annotate-input" rows="2" spellcheck="false" placeholder="写下批注…" aria-label="批注内容"></textarea>
@@ -306,7 +316,7 @@
 
   <script src="{{ url_for('static', filename='vendor/katex/katex.min.js') }}"></script>
   <script src="{{ url_for('static', filename='vendor/katex/auto-render.min.js') }}"></script>
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
+  <script src="{{ url_for('static', filename='app.js', v='20261217b') }}"></script>
   <script src="{{ url_for('static', filename='page-common.js') }}"></script>
   <script src="{{ url_for('static', filename='page-settings.js') }}"></script>
   <script src="{{ url_for('static', filename='page-user.js') }}"></script>
