@@ -44,7 +44,7 @@ let railLeftPinned = false;
 let pdfShellPromise = null;
 
 function getPdfShell() {
-  if (!pdfShellPromise) pdfShellPromise = import("./pdf-viewer.js?v=6.4.299-4");
+  if (!pdfShellPromise) pdfShellPromise = import("./pdf-viewer.js?v=6.4.299-5");
   return pdfShellPromise;
 }
 
@@ -166,6 +166,8 @@ const btnNotesSave = $("btn-notes-save");
 const btnNotesUndo = $("btn-notes-undo");
 const btnNotesExport = $("btn-notes-export");
 const notesContentEl = $("notes-content");
+const notesToolbar = $("notes-toolbar");
+const notesEditorEl = $("notes-editor");
 
 const confirmModal = $("confirm-modal");
 const confirmModalTitle = $("confirm-modal-title");
@@ -187,6 +189,7 @@ const inlinePopover = $("inline-select-popover");
 const btnInlineQuote = $("btn-inline-quote");
 const btnInlineNote = $("btn-inline-note");
 const btnInlineAnnotate = $("btn-inline-annotate");
+const btnInlineVocab = $("btn-inline-vocab");
 const inlineAnnotateBox = $("inline-annotate-box");
 const inlineAnnotateInput = $("inline-annotate-input");
 const btnInlineAnnotateCancel = $("btn-inline-annotate-cancel");
@@ -271,7 +274,7 @@ function isNarrow() {
 // 标签 & 侧栏抽屉
 // ------------------------------------------------------------
 function switchTab(name) {
-  if (name === "notes" && !notesContentEl.disabled) notesContentEl.focus();
+  if (name === "notes" && !notesContentEl.disabled) (notesEditorEl || notesContentEl).focus();
 }
 
 function syncScrim() {
@@ -1825,6 +1828,8 @@ function onTextSelection() {
   const quote = sel.toString().trim();
   if (!quote) return;
   const rect = range.getBoundingClientRect();
+  const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+  const isBoxTarget = Boolean(startEl?.closest?.("table, img, figure"));
   openInlinePopover(
     {
       quote,
@@ -1833,6 +1838,7 @@ function onTextSelection() {
       end: selectionOffsets(block, range, "end"),
       locator: block.dataset.locator || "",
       blockEl: block,
+      anchor: { kind: isBoxTarget ? "box" : "text" },
     },
     rect
   );
@@ -1921,11 +1927,89 @@ function openAnnotationPopover(items, anchorEl) {
   positionFloatingBox(annotationPopover, anchorEl.getBoundingClientRect(), false);
 }
 
+function unwrapDocAnnotationMarks() {
+  docBody.querySelectorAll("mark.doc-anno-mark").forEach((mark) => {
+    const parent = mark.parentNode;
+    if (!parent) return;
+    while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+    parent.removeChild(mark);
+    parent.normalize();
+  });
+  docBody.querySelectorAll(".doc-anno-box").forEach((el) => {
+    el.classList.remove("doc-anno-box");
+    delete el.dataset.annoId;
+  });
+}
+
+function highlightTextInBlock(blockEl, ann) {
+  const quote = (ann.quote || "").trim();
+  if (!quote) return false;
+  const walker = document.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!node.nodeValue || !node.nodeValue.length) return NodeFilter.FILTER_REJECT;
+      if (node.parentElement?.closest?.(".margin-note-pin, mark.doc-anno-mark")) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  const nodes = [];
+  let fullText = "";
+  let n;
+  while ((n = walker.nextNode())) {
+    const start = fullText.length;
+    fullText += n.nodeValue;
+    nodes.push({ node: n, start, end: fullText.length });
+  }
+  let idx = -1;
+  if (
+    Number.isInteger(ann.start_offset) &&
+    Number.isInteger(ann.end_offset) &&
+    ann.end_offset > ann.start_offset &&
+    ann.end_offset <= fullText.length
+  ) {
+    const slice = fullText.slice(ann.start_offset, ann.end_offset).trim();
+    if (slice && (slice === quote || quote.includes(slice) || slice.includes(quote))) {
+      idx = ann.start_offset;
+    }
+  }
+  if (idx < 0) idx = fullText.indexOf(quote);
+  if (idx < 0) return false;
+  const targetStart = idx;
+  const targetEnd = Math.min(fullText.length, idx + quote.length);
+  const overlapping = nodes.filter((item) => item.end > targetStart && item.start < targetEnd);
+  if (!overlapping.length) return false;
+  // 从后向前拆分文本节点，避免前面插入 <mark> 影响后续节点偏移。
+  for (let i = overlapping.length - 1; i >= 0; i -= 1) {
+    const { node, start, end } = overlapping[i];
+    const localStart = Math.max(0, targetStart - start);
+    const localEnd = Math.min(end - start, targetEnd - start);
+    if (localEnd <= localStart) continue;
+    const range = document.createRange();
+    range.setStart(node, localStart);
+    range.setEnd(node, localEnd);
+    const mark = document.createElement("mark");
+    mark.className = "doc-anno-mark";
+    mark.title = ann.note ? `批注：${ann.note}` : "点击查看批注";
+    mark.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openAnnotationPopover([ann], mark);
+    });
+    try {
+      range.surroundContents(mark);
+    } catch (_err) {
+      /* 跨元素边界时跳过该片段 */
+    }
+  }
+  return true;
+}
+
 /**
- * 在已批注内容的最右侧空白处渲染极简批注标记点（Markdown 按块、PDF 按页）。
+ * 在已批注内容处渲染正文亮色底色/图表边框高亮，并保留最右侧空白处批注数字徽标。
  */
 function renderMarginAnnotations() {
-  document.querySelectorAll(".margin-note-pin").forEach((el) => el.remove());
+  document.querySelectorAll(".margin-note-pin, .pdf-anno-layer").forEach((el) => el.remove());
+  unwrapDocAnnotationMarks();
   if (!currentAnnotations.length) return;
   if (currentViewMode === "pdf") {
     const pageOfBlock = new Map();
@@ -1936,13 +2020,39 @@ function renderMarginAnnotations() {
     }
     const byPage = new Map();
     for (const ann of currentAnnotations) {
-      const page = pageOfBlock.get(ann.block_id) || 1;
+      const anchorPage = Number(ann.anchor?.page || 0);
+      const page = anchorPage || pageOfBlock.get(ann.block_id) || 1;
       if (!byPage.has(page)) byPage.set(page, []);
       byPage.get(page).push(ann);
     }
     for (const [page, list] of byPage.entries()) {
       const pageEl = document.querySelector(`#pdf-viewer .page[data-page-number="${page}"]`);
       if (!pageEl) continue;
+      // 绘制页内文字底色高亮（is-text）与图表框选边框高亮（is-box）。
+      const layer = document.createElement("div");
+      layer.className = "pdf-anno-layer";
+      let hasRects = false;
+      for (const ann of list) {
+        const rects = Array.isArray(ann.anchor?.rects) ? ann.anchor.rects : [];
+        const kind = ann.anchor?.kind === "box" ? "is-box" : "is-text";
+        for (const r of rects) {
+          const box = document.createElement("div");
+          box.className = `pdf-anno-rect ${kind}`;
+          box.style.left = `${(r.x * 100).toFixed(3)}%`;
+          box.style.top = `${(r.y * 100).toFixed(3)}%`;
+          box.style.width = `${(r.w * 100).toFixed(3)}%`;
+          box.style.height = `${(r.h * 100).toFixed(3)}%`;
+          box.title = ann.note ? `批注：${ann.note}` : "点击查看批注";
+          box.addEventListener("click", (e) => {
+            e.stopPropagation();
+            openAnnotationPopover([ann], box);
+          });
+          layer.appendChild(box);
+          hasRects = true;
+        }
+      }
+      if (hasRects) pageEl.appendChild(layer);
+
       const pin = document.createElement("button");
       pin.type = "button";
       pin.className = "margin-note-pin margin-note-pin-pdf";
@@ -1967,6 +2077,18 @@ function renderMarginAnnotations() {
     const blockEl = docBody.querySelector(`.doc-block[data-block-id="${CSS.escape(blockId)}"]`);
     if (!blockEl) continue;
     blockEl.classList.add("has-margin-note");
+    for (const ann of list) {
+      const boxTarget = blockEl.querySelector("table, img");
+      if (ann.anchor?.kind === "box" && boxTarget) {
+        boxTarget.classList.add("doc-anno-box");
+        boxTarget.title = ann.note ? `批注：${ann.note}` : "点击查看批注";
+      } else {
+        const marked = highlightTextInBlock(blockEl, ann);
+        if (!marked && boxTarget) {
+          boxTarget.classList.add("doc-anno-box");
+        }
+      }
+    }
     const pin = document.createElement("button");
     pin.type = "button";
     pin.className = "margin-note-pin";
@@ -1981,15 +2103,31 @@ function renderMarginAnnotations() {
   }
 }
 
+function formatSourceAnchor(info) {
+  const page = Number(info?.page) || 0;
+  const blockId = (info?.blockId || "").trim();
+  const params = [];
+  if (page >= 1) params.push(`page=${page}`);
+  if (blockId) params.push(`block=${encodeURIComponent(blockId)}`);
+  if (!params.length) return "";
+  const rawLabel = page >= 1 ? `第${page}页` : (info?.locator || "原文");
+  const label = rawLabel.replace(/\s+/g, "");
+  return `[${label}](#src:${params.join("&")})`;
+}
+
 async function appendSelectionToNotes(info) {
   const quote = (info?.quote || info?.locator || "").trim();
   if (!quote) return showToast("先划选一段内容");
-  const block = `> ${quote.split(/\r?\n/).join("\n> ")}`;
+  const anchor = formatSourceAnchor(info);
+  const lines = quote.split(/\r?\n/).map((line) => `> ${line}`);
+  if (anchor) lines.push(`> ${anchor}`);
+  const block = lines.join("\n");
   if (notesDocId !== currentDocId()) await loadNotes(currentDocId());
   prepareNotesWrite();
   notesContentEl.value = notesContentEl.value.trim()
     ? `${notesContentEl.value.trimEnd()}\n\n${block}`
     : block;
+  syncNotesEditorFromValue();
   finishNotesWrite();
   notesDirty = true;
   await saveNotesNow();
@@ -2022,6 +2160,7 @@ async function saveInlineAnnotation() {
       end_offset: end,
       note: noteText,
       color: "amber",
+      anchor: inlineSelection.anchor || undefined,
     });
     if (res && res.annotation) {
       currentAnnotations.push(res.annotation);
@@ -2082,6 +2221,39 @@ btnInlineQuote?.addEventListener("click", () => {
   const info = inlineSelection;
   closeInlinePopover();
   attachComposerQuote(info);
+});
+
+btnInlineVocab?.addEventListener("click", async () => {
+  if (!inlineSelection) return;
+  const text = (inlineSelection.quote || "").trim();
+  if (!text) {
+    showToast("请先划选包含英文单词的文字");
+    return;
+  }
+  if (!llmConfigured()) {
+    showToast("请先在设置中配置 API Key");
+    return;
+  }
+  const docId = currentDocId();
+  closeInlinePopover();
+  showToast("AI 正在拆解词根、词性与读音…", 4000);
+  try {
+    const res = await postJson("/api/vocab/extract", {
+      text,
+      doc_id: docId,
+      quote: text,
+    });
+    const added = Array.isArray(res?.added) ? res.added : [];
+    const words = added.map((item) => item.word).filter(Boolean).slice(0, 4).join("、");
+    showToast(
+      added.length
+        ? `已入词库 ${added.length} 词（${words}${added.length > 4 ? " 等" : ""}），可在「学习工具」背诵`
+        : "已更新词汇本",
+      5000
+    );
+  } catch (err) {
+    showToast(err.message || "词汇解析失败", 5000);
+  }
 });
 btnInlineNote?.addEventListener("click", async () => {
   if (!inlineSelection) return;
@@ -2192,11 +2364,26 @@ pdfViewerContainerEl?.addEventListener("mouseup", (event) => {
     const pageNum = Number(pageEl?.dataset?.pageNumber || pdfReadingPage || 1);
     const r = range.getBoundingClientRect();
     const rect = r && (r.width > 0 || r.height > 0) ? r : fallbackRect;
+    // 把 PDF 选区矩形归一化为页面百分比坐标，缩放/重绘后仍能精准高亮文字底色。
+    const pageRect = pageEl?.getBoundingClientRect?.();
+    const normRects = [];
+    if (pageRect && pageRect.width > 0 && pageRect.height > 0) {
+      for (const cr of Array.from(range.getClientRects())) {
+        if (cr.width < 1 || cr.height < 1) continue;
+        const x = Math.max(0, Math.min(1, (cr.left - pageRect.left) / pageRect.width));
+        const y = Math.max(0, Math.min(1, (cr.top - pageRect.top) / pageRect.height));
+        const w = Math.max(0, Math.min(1 - x, cr.width / pageRect.width));
+        const h = Math.max(0, Math.min(1 - y, cr.height / pageRect.height));
+        if (w > 0 && h > 0) normRects.push({ x, y, w, h });
+      }
+    }
     openInlinePopover(
       {
         quote,
         blockId: findBlockForPdfPage(pageNum, quote),
+        page: pageNum,
         locator: `第 ${pageNum} 页`,
+        anchor: { kind: "text", page: pageNum, rects: normRects },
       },
       rect
     );
@@ -2211,8 +2398,12 @@ window.addEventListener("learning:pdf-capture", (event) => {
   const info = {
     quote: "",
     blockId: findBlockForPdfPage(pageNum),
+    page: pageNum,
     locator: detail.mode === "region" ? `第 ${pageNum} 页（已红框标出提问区域）` : `第 ${pageNum} 页完整画面`,
     imageDataUrl: detail.imageDataUrl,
+    anchor: detail.regionRect
+      ? { kind: "box", page: pageNum, rects: [detail.regionRect] }
+      : { kind: "box", page: pageNum },
   };
   if (detail.mode === "region") {
     const stageRect = pdfViewerContainerEl?.getBoundingClientRect();
@@ -2407,6 +2598,7 @@ function renderChat() {
       if (!notesDocId || !message || message.role !== "assistant") return;
       prepareNotesWrite();
       notesContentEl.value = [notesContentEl.value.trimEnd(), message.content].filter(Boolean).join("\n\n");
+      syncNotesEditorFromValue();
       finishNotesWrite();
       notesDirty = true;
       await saveNotesNow();
@@ -2583,6 +2775,53 @@ chatInput.addEventListener("keydown", (e) => {
     e.preventDefault();
     const attached = pendingChatQuote;
     sendChat(chatInput.value, attached?.quote || "", attached?.imageDataUrl || "");
+  }
+});
+
+// 支持在 AI 输入框直接 Ctrl+V 粘贴剪贴板截图，压缩后走现有多模态引用通道。
+function compressClipboardImage(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("读取剪贴板图片失败"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("图片解码失败"));
+      img.onload = () => {
+        const maxSide = 1600;
+        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
+        canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.86));
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+chatInput?.addEventListener("paste", async (event) => {
+  const items = Array.from(event.clipboardData?.items || []);
+  const imageItem = items.find((item) => item.type && item.type.startsWith("image/"));
+  if (!imageItem) return;
+  const file = imageItem.getAsFile();
+  if (!file) return;
+  event.preventDefault();
+  try {
+    const dataUrl = await compressClipboardImage(file);
+    attachComposerQuote({
+      quote: pendingChatQuote?.quote || "",
+      blockId: pendingChatQuote?.blockId || "",
+      locator: "粘贴截图",
+      imageDataUrl: dataUrl,
+    });
+    showToast("已粘贴截图，输入问题后发送即可");
+  } catch (err) {
+    showToast(err.message || "粘贴截图失败", 4000);
   }
 });
 
@@ -2793,19 +3032,209 @@ document.addEventListener("click", async (e) => {
 });
 btnQuoteNote.addEventListener("click", async () => {
   if (!selection) return showToast("先划一段原文");
-  const quote = selection.quote;
-  const block = `> ${quote.split(/\r?\n/).join("\n> ")}`;
-  if (notesDocId !== currentDocId()) await loadNotes(currentDocId());
-  prepareNotesWrite();
-  notesContentEl.value = notesContentEl.value.trim()
-    ? `${notesContentEl.value.trimEnd()}\n\n${block}`
-    : block;
-  finishNotesWrite();
-  notesDirty = true;
+  await appendSelectionToNotes(selection);
   closeBubble(true);
   switchTab("notes");
-  await saveNotesNow();
-  showToast("已记进当前资料笔记");
+});
+
+// 所见即所得（WYSIWYG）笔记编辑器：直接编辑即呈现最终排版，底层同步保存标准 Markdown。
+function syncNotesEditorFromValue() {
+  if (!notesEditorEl) return;
+  const raw = (notesContentEl?.value || "").trim();
+  if (!raw) {
+    notesEditorEl.innerHTML = "";
+    return;
+  }
+  setMarkdownHtml(notesEditorEl, raw);
+  notesEditorEl.querySelectorAll("button.note-src-chip").forEach((chip) => {
+    chip.setAttribute("contenteditable", "false");
+  });
+}
+
+function serializeInlineNode(node) {
+  if (node.nodeType === Node.TEXT_NODE) return node.nodeValue || "";
+  if (node.nodeType !== Node.ELEMENT_NODE) return "";
+  const tag = node.tagName.toLowerCase();
+  if (tag === "br") return "\n";
+  if (tag === "button" && node.classList.contains("note-src-chip")) {
+    const label = (node.textContent || "").replace(/^↗\s*/, "").trim() || "原文";
+    const params = [];
+    if (node.dataset.page) params.push(`page=${node.dataset.page}`);
+    if (node.dataset.blockId) params.push(`block=${encodeURIComponent(node.dataset.blockId)}`);
+    return params.length ? `[${label}](#src:${params.join("&")})` : "";
+  }
+  const inner = Array.from(node.childNodes).map(serializeInlineNode).join("");
+  if (!inner) return "";
+  if (tag === "strong" || tag === "b") return `**${inner}**`;
+  if (tag === "em" || tag === "i") return `*${inner}*`;
+  if (tag === "mark") return `==${inner}==`;
+  if (tag === "code") return `\`${inner}\``;
+  return inner;
+}
+
+function editorHtmlToMarkdown(root) {
+  if (!root) return "";
+  const blocks = [];
+  const walkBlock = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const txt = (node.nodeValue || "").trim();
+      if (txt) blocks.push(txt);
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = node.tagName.toLowerCase();
+    if (tag === "h1" || tag === "h2" || tag === "h3") {
+      const hashes = tag === "h1" ? "#" : tag === "h2" ? "##" : "###";
+      const txt = Array.from(node.childNodes).map(serializeInlineNode).join("").trim();
+      if (txt) blocks.push(`${hashes} ${txt}`);
+      return;
+    }
+    if (tag === "blockquote") {
+      const chips = Array.from(node.querySelectorAll("button.note-src-chip")).map((chip) =>
+        serializeInlineNode(chip)
+      );
+      const clone = node.cloneNode(true);
+      clone.querySelectorAll("button.note-src-chip").forEach((c) => c.remove());
+      const body = Array.from(clone.childNodes).map(serializeInlineNode).join("").trim();
+      const lines = body
+        ? body.split(/\r?\n/).map((l) => `> ${l.trim()}`).filter((l) => l !== ">")
+        : [];
+      for (const c of chips) {
+        if (c) lines.push(`> ${c}`);
+      }
+      if (lines.length) blocks.push(lines.join("\n"));
+      return;
+    }
+    if (tag === "ul" || tag === "ol") {
+      const items = Array.from(node.children)
+        .filter((el) => el.tagName.toLowerCase() === "li")
+        .map((li, idx) => {
+          const txt = Array.from(li.childNodes).map(serializeInlineNode).join("").trim();
+          return txt ? `${tag === "ol" ? `${idx + 1}.` : "-"} ${txt}` : "";
+        })
+        .filter(Boolean);
+      if (items.length) blocks.push(items.join("\n"));
+      return;
+    }
+    if (tag === "pre") {
+      const code = (node.textContent || "").trimEnd();
+      if (code) blocks.push(`\`\`\`\n${code}\n\`\`\``);
+      return;
+    }
+    const text = Array.from(node.childNodes).map(serializeInlineNode).join("").trim();
+    if (text) blocks.push(text);
+  };
+  Array.from(root.childNodes).forEach(walkBlock);
+  return blocks.join("\n\n").trim();
+}
+
+function syncNotesValueFromEditor() {
+  if (!notesEditorEl || !notesContentEl) return;
+  const md = editorHtmlToMarkdown(notesEditorEl);
+  notesContentEl.value = md;
+  notesDirty = true;
+  if (btnNotesExport) btnNotesExport.disabled = !currentDocId() || !md.trim();
+  scheduleNotesUndoCapture();
+  scheduleNotesSave();
+}
+
+function toggleHighlightInEditor() {
+  if (!notesEditorEl) return;
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return;
+  const range = sel.getRangeAt(0);
+  if (!notesEditorEl.contains(range.commonAncestorContainer)) return;
+  const anchorEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+  const existingMark = anchorEl?.closest?.("mark.note-mark");
+  if (existingMark && notesEditorEl.contains(existingMark)) {
+    const parent = existingMark.parentNode;
+    while (existingMark.firstChild) parent.insertBefore(existingMark.firstChild, existingMark);
+    parent.removeChild(existingMark);
+    parent.normalize();
+    return;
+  }
+  if (sel.isCollapsed) {
+    showToast("请先划选一段笔记文字再点击高亮");
+    return;
+  }
+  const mark = document.createElement("mark");
+  mark.className = "note-mark";
+  try {
+    range.surroundContents(mark);
+  } catch (_err) {
+    const frag = range.extractContents();
+    mark.appendChild(frag);
+    range.insertNode(mark);
+  }
+  sel.removeAllRanges();
+}
+
+function applyNoteFormat(kind) {
+  if (!notesEditorEl || notesContentEl.disabled) return;
+  notesEditorEl.focus();
+  prepareNotesWrite();
+  if (kind === "bold") {
+    document.execCommand("bold");
+  } else if (kind === "highlight") {
+    toggleHighlightInEditor();
+  } else if (kind === "heading") {
+    const sel = window.getSelection();
+    const el = sel?.anchorNode
+      ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)
+      : null;
+    const isH2 = Boolean(el?.closest?.("h2"));
+    document.execCommand("formatBlock", false, isH2 ? "P" : "H2");
+  } else if (kind === "list") {
+    document.execCommand("insertUnorderedList");
+  }
+  syncNotesValueFromEditor();
+  finishNotesWrite();
+}
+
+// 阻止点击工具栏按钮时丢失编辑区选区（类 Word 交互体验）。
+notesToolbar?.addEventListener("mousedown", (event) => {
+  if (event.target.closest("button[data-note-fmt]")) {
+    event.preventDefault();
+  }
+});
+
+notesToolbar?.addEventListener("click", (event) => {
+  const fmtBtn = event.target.closest("button[data-note-fmt]");
+  if (fmtBtn) applyNoteFormat(fmtBtn.dataset.noteFmt);
+});
+
+notesEditorEl?.addEventListener("input", () => {
+  syncNotesValueFromEditor();
+});
+
+notesEditorEl?.addEventListener("paste", (event) => {
+  event.preventDefault();
+  const text = event.clipboardData?.getData("text/plain") || "";
+  if (text) document.execCommand("insertText", false, text);
+});
+
+// 单击笔记中的原文来源小气泡，直接跳回对应 PDF 页码或 Markdown 内容块。
+notesEditorEl?.addEventListener("click", async (event) => {
+  const chip = event.target.closest("button.note-src-chip");
+  if (!chip) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const page = Number(chip.dataset.page || 0);
+  const blockId = chip.dataset.blockId || "";
+  if (currentViewMode === "pdf" && page >= 1) {
+    try {
+      const shell = await getPdfShell();
+      if (shell.goToPage(page)) {
+        showToast(`已定位到第 ${page} 页`);
+        return;
+      }
+    } catch (_err) {
+      /* 回退到 blockId 定位 */
+    }
+  }
+  if (blockId) {
+    await focusBlock(blockId, currentDocId());
+  }
 });
 
 // ------------------------------------------------------------
@@ -2822,6 +3251,7 @@ function updateNotesEnabled() {
   notesEmpty.hidden = hasDoc;
   notesLayout.hidden = !hasDoc;
   notesContentEl.disabled = !hasDoc;
+  if (notesEditorEl) notesEditorEl.contentEditable = hasDoc ? "true" : "false";
   btnNotesSave.disabled = !hasDoc || notesSaving;
   if (btnNotesUndo) btnNotesUndo.disabled = !notesUndoStack.length;
   if (btnNotesExport) {
@@ -2875,6 +3305,7 @@ async function undoNotes() {
   if (!notesUndoStack.length) return showToast("没有可撤销的修改");
   const prev = notesUndoStack.pop();
   notesContentEl.value = prev;
+  syncNotesEditorFromValue();
   notesLastValue = prev;
   notesDirty = true;
   clearTimeout(notesSaveTimer);
@@ -2917,6 +3348,7 @@ async function loadNotes(docId) {
   notesDocId = docId;
   notesDirty = false;
   notesContentEl.value = "";
+  syncNotesEditorFromValue();
   resetNotesUndo();
   setSaveState("", "");
   updateNotesEnabled();
@@ -2928,6 +3360,7 @@ async function loadNotes(docId) {
     notesTitle = data.title || (currentDoc && currentDoc.title) || "";
     notesContent = data.content || "";
     notesContentEl.value = notesContent;
+    syncNotesEditorFromValue();
     resetNotesUndo();
     setSaveState("is-ok", data.updated_at ? `已同步 · ${data.updated_at}` : "");
   } catch (e) {
@@ -3274,8 +3707,14 @@ function renderMarkdown(md) {
     }
     m = line.match(/^\s*>\s?(.*)$/);
     if (m) {
-      out.push(`<blockquote>${inline(m[1])}</blockquote>`);
-      i++;
+      const quoteLines = [];
+      while (i < lines.length) {
+        const qm = lines[i].match(/^\s*>\s?(.*)$/);
+        if (!qm) break;
+        quoteLines.push(inline(qm[1]));
+        i++;
+      }
+      out.push(`<blockquote>${quoteLines.join("<br>")}</blockquote>`);
       continue;
     }
     if (!line.trim()) {
@@ -3381,6 +3820,7 @@ function inline(text) {
   t = escapeHtml(t);
   t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   t = t.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+  t = t.replace(/==([^=\n]+)==/g, '<mark class="note-mark">$1</mark>');
   t = t.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, "<em>$1</em>");
   t = t.replace(new RegExp(PH_BR, "g"), "<br>");
   linkSlots.forEach(([label, url], i) => {
@@ -3388,7 +3828,12 @@ function inline(text) {
     const u = (url || "").trim();
     let tag;
     if (/^javascript:/i.test(u)) tag = lab;
-    else if (u.startsWith("#")) tag = `<a href="${escapeHtml(u)}">${lab}</a>`;
+    else if (u.startsWith("#src:")) {
+      const qs = new URLSearchParams(u.slice(5));
+      const pAttr = qs.get("page") ? ` data-page="${escapeAttr(qs.get("page"))}"` : "";
+      const bAttr = qs.get("block") ? ` data-block-id="${escapeAttr(qs.get("block"))}"` : "";
+      tag = `<button type="button" class="note-src-chip"${pAttr}${bAttr} title="点击跳回原文">↗ ${lab}</button>`;
+    } else if (u.startsWith("#")) tag = `<a href="${escapeHtml(u)}">${lab}</a>`;
     else if (/^https?:\/\//i.test(u)) {
       tag = `<a href="${escapeHtml(u)}" target="_blank" rel="noopener">${lab}</a>`;
     } else tag = `<a href="${escapeHtml(u)}">${lab}</a>`;

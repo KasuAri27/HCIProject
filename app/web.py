@@ -35,6 +35,7 @@ from . import (
     source,
     store,
     tutor,
+    vocab,
 )
 
 mimetypes.add_type("text/javascript", ".mjs")
@@ -58,6 +59,8 @@ _AI_RATE_PATHS = frozenset({
     "/api/exercise/submit",
     "/api/prereq",
     "/api/understanding",
+    "/api/vocab/extract",
+    "/api/sky/generate",
 })
 
 
@@ -135,13 +138,72 @@ def sky_page():
 
 @app.get("/api/sky")
 def api_sky():
-    """只读返回由本地课程、章节与学习记录自动生成的知识星空数据。"""
+    """只读返回由本地课程、章节、AI 缓存与学习记录生成的知识星空数据。"""
     return jsonify(sky.build_sky_data())
+
+
+@app.post("/api/sky/generate")
+def api_sky_generate():
+    """触发 AI 跨章节整书知识点抽取并缓存，返回最新知识星空数据。"""
+    data = request.get_json(silent=True) or {}
+    course_id = str(data.get("course_id") or "").strip()
+    try:
+        return jsonify(sky.generate_ai_sky_graph(course_id))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except llm.LLMError as exc:
+        return jsonify({"error": str(exc)}), 502
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
 
 
 @app.get("/tools")
 def tools_page():
     return render_template("tools.html")
+
+
+@app.get("/api/vocab")
+def api_vocab_list():
+    """返回英语词汇本全部词条。"""
+    return jsonify({"items": store.list_vocab()})
+
+
+@app.post("/api/vocab/extract")
+def api_vocab_extract():
+    """将用户划选或输入的英文文本交由 AI 拆解词根、词性、音标与释义并入库。"""
+    data = request.get_json(silent=True) or {}
+    text = str(data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "请先划选或输入需要解析的英文单词或片段"}), 400
+    try:
+        result = vocab.extract_and_save_vocab(
+            text,
+            source_doc_id=str(data.get("doc_id") or "").strip(),
+            source_quote=str(data.get("quote") or "").strip(),
+        )
+        return jsonify(result)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except llm.LLMError as exc:
+        return jsonify({"error": str(exc)}), 502
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
+@app.route("/api/vocab/<vocab_id>", methods=["PATCH", "DELETE"])
+def api_vocab_item(vocab_id: str):
+    """更新单词掌握状态或删除词条。"""
+    if request.method == "DELETE":
+        if not store.delete_vocab_item(vocab_id):
+            return jsonify({"error": "词条不存在"}), 404
+        return jsonify({"ok": True})
+    data = request.get_json(silent=True) or {}
+    if "mastered" not in data or not isinstance(data.get("mastered"), bool):
+        return jsonify({"error": "缺少有效的 mastered 状态"}), 400
+    updated = store.update_vocab_item(vocab_id, mastered=data["mastered"])
+    if updated is None:
+        return jsonify({"error": "词条不存在"}), 404
+    return jsonify({"item": updated})
 
 
 @app.route("/user")
@@ -580,6 +642,37 @@ def api_document_position(doc_id: str):
     return jsonify({"ok": True})
 
 
+def _sanitize_anchor(raw) -> dict | None:
+    """校验并清洗批注高亮锚点（类型 text/box/table/image、页码与归一化矩形列表）。"""
+    if not isinstance(raw, dict):
+        return None
+    kind = str(raw.get("kind") or "text").strip().lower()
+    if kind not in {"text", "box", "table", "image"}:
+        kind = "text"
+    cleaned: dict = {"kind": kind}
+    page = raw.get("page")
+    if isinstance(page, int) and page >= 1:
+        cleaned["page"] = page
+    rects = raw.get("rects")
+    if isinstance(rects, list):
+        safe_rects = []
+        for item in rects[:60]:
+            if not isinstance(item, dict):
+                continue
+            try:
+                x = max(0.0, min(1.0, float(item.get("x", 0))))
+                y = max(0.0, min(1.0, float(item.get("y", 0))))
+                w = max(0.0, min(1.0, float(item.get("w", 0))))
+                h = max(0.0, min(1.0, float(item.get("h", 0))))
+            except (TypeError, ValueError):
+                continue
+            if w > 0 and h > 0:
+                safe_rects.append({"x": round(x, 5), "y": round(y, 5), "w": round(w, 5), "h": round(h, 5)})
+        if safe_rects:
+            cleaned["rects"] = safe_rects
+    return cleaned
+
+
 @app.route("/api/documents/<doc_id>/annotations", methods=["GET", "POST"])
 def api_document_annotations(doc_id: str):
     doc = store.get_document(doc_id)
@@ -601,6 +694,7 @@ def api_document_annotations(doc_id: str):
         return jsonify({"error": "缺少内容块或引文"}), 400
     if not version_id:
         return jsonify({"error": "资料尚未解析完成"}), 400
+    anchor = _sanitize_anchor(data.get("anchor"))
     try:
         annotation = store.create_annotation(
             doc_id,
@@ -611,6 +705,7 @@ def api_document_annotations(doc_id: str):
             quote,
             note=(data.get("note") or "").strip(),
             color=(data.get("color") or "amber").strip(),
+            anchor=anchor,
         )
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400

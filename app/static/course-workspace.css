@@ -134,9 +134,10 @@ body.is-resizing .workbench { transition: none; }
 .workspace-notes-head h2 { margin: 0; font: 600 14px var(--font-ui); }
 .workspace-notes-head span { min-width: 0; color: var(--ink-3); font: 12px var(--font-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pane-notes { display: flex; flex-direction: column; flex: 1; min-height: 0; background: #fff; }
-#pane-notes .pane-scroll { flex: 1; min-height: 0; }
-#notes-layout { display: flex; height: 100%; padding: 18px 22px 24px; }
-#notes-content { flex: 1; min-height: 180px; border: 0; border-radius: 0; resize: none; font: 14px/1.95 var(--font-ui); padding: 5px 0; }
+#pane-notes .pane-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#notes-layout { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; padding: 0; }
+#notes-layout[hidden] { display: none; }
+#notes-content { flex: 1; min-height: 180px; border: 0; border-radius: 0; resize: none; font: 14px/1.95 var(--font-ui); padding: 14px 20px 24px; }
 #notes-content:focus { outline: 0; box-shadow: none; }
 .workspace-notes-rail:focus-within .workspace-notes-head { border-bottom-color: #a7c5cb; }
 .workspace-source-rule { grid-column: 4; background: var(--rule); }

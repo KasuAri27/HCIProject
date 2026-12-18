@@ -2822,3 +2822,150 @@ body.rail-right-closed #gutter-right {
   overflow: hidden;
   word-break: break-word;
 }
+
+/* ---------- 笔记格式工具栏、Markdown 预览与原文来源气泡 ---------- */
+.notes-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--rule-soft);
+  background: var(--panel);
+}
+.notes-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.notes-fmt-btn {
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 12px/1.4 var(--font-ui);
+  cursor: pointer;
+}
+.notes-fmt-btn:hover {
+  background: var(--panel-2);
+  color: var(--ink);
+}
+.notes-fmt-btn[aria-pressed="true"] {
+  background: var(--accent-wash);
+  color: var(--accent-2);
+  border-color: var(--accent);
+}
+.notes-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px 28px;
+  font: 14px/1.85 var(--font-ui);
+  color: var(--ink);
+  word-break: break-word;
+  outline: none;
+  background: var(--page);
+}
+.notes-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--ink-3);
+  pointer-events: none;
+}
+.notes-editor h2 {
+  margin: 14px 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.notes-editor p { margin: 0 0 8px; }
+.notes-editor ul { margin: 4px 0 10px; padding-left: 20px; }
+.notes-editor blockquote {
+  position: relative;
+  margin: 10px 0 12px;
+  padding: 10px 14px 30px;
+  border-left: 3px solid var(--accent);
+  background: var(--panel);
+  border-radius: 0 8px 8px 0;
+}
+.note-mark {
+  background: rgba(250, 204, 21, 0.42);
+  color: inherit;
+  padding: 0 2px;
+  border-radius: 3px;
+}
+.note-src-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 8px;
+  border: 1px solid rgba(15, 118, 110, 0.3);
+  border-radius: 999px;
+  background: rgba(240, 253, 250, 0.96);
+  color: var(--accent-2);
+  font: 500 11px/1.6 var(--font-ui);
+  cursor: pointer;
+  user-select: none;
+  vertical-align: baseline;
+  margin-left: 6px;
+}
+.notes-editor blockquote .note-src-chip {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  margin-left: 0;
+}
+.note-src-chip:hover {
+  background: var(--accent-wash);
+  border-color: var(--accent);
+}
+
+/* ---------- 正文与 PDF 精细批注高亮（文字底色 + 图表边框） ---------- */
+.doc-anno-mark {
+  background: rgba(253, 224, 71, 0.42);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+.doc-anno-mark:hover {
+  background: rgba(250, 204, 21, 0.65);
+}
+.doc-anno-box {
+  outline: 2.5px solid #f59e0b;
+  outline-offset: 2px;
+  border-radius: 4px;
+  cursor: pointer;
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.14);
+}
+.pdf-anno-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+}
+.pdf-anno-rect {
+  position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+  border-radius: 2px;
+  transition: opacity 0.14s ease, box-shadow 0.14s ease;
+}
+.pdf-anno-rect.is-text {
+  background: rgba(253, 224, 71, 0.34);
+  mix-blend-mode: multiply;
+}
+.pdf-anno-rect.is-text:hover {
+  background: rgba(250, 204, 21, 0.52);
+}
+.pdf-anno-rect.is-box {
+  border: 2.5px solid #f59e0b;
+  background: rgba(254, 243, 199, 0.1);
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.16);
+}
+.pdf-anno-rect.is-box:hover {
+  background: rgba(254, 243, 199, 0.22);
+}
