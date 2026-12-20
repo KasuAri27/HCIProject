@@ -1,0 +1,19 @@
+<section class="vocab-tool" id="vocab-tool" hidden aria-label="英语词汇本">
+  <div class="vocab-head">
+    <form class="vocab-add-form" id="vocab-add-form">
+      <input id="vocab-input" type="text" placeholder="输入英文单词、短语或句子，由 AI 拆解词根、词性与读音入库…" autocomplete="off">
+      <button type="submit" id="vocab-extract-btn" class="btn btn-primary">AI 拆词入库</button>
+    </form>
+    <div class="vocab-controls">
+      <div class="vocab-filter" role="group" aria-label="词汇筛选">
+        <button type="button" class="vocab-chip is-active" data-vocab-filter="all">全部</button>
+        <button type="button" class="vocab-chip" data-vocab-filter="todo">待复习</button>
+        <button type="button" class="vocab-chip" data-vocab-filter="done">已掌握</button>
+      </div>
+      <button type="button" id="vocab-mode-btn" class="vocab-chip" aria-pressed="false">卡片背诵</button>
+    </div>
+  </div>
+  <div class="vocab-status" id="vocab-status" role="status" aria-live="polite"></div>
+  <div class="vocab-deck" id="vocab-deck" hidden></div>
+  <div class="vocab-list" id="vocab-list"></div>
+</section>

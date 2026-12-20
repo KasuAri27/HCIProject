@@ -89,6 +89,18 @@ data: {"done":true}
 - 新会话默认标题在首个成功问题后更新为问题前 40 字；已有标题和迁移后的“历史对话”标题不变。
 - 前端异步对话结果同时核对文件和会话，旧请求可保存在原会话，但不得覆盖新会话画面或清空新输入。
 
+
+## 2026-12-16：精细批注、英语词汇本与 AI 知识星空（用户已授权）
+
+| 接口 | 契约 |
+|---|---|
+| POST /api/documents/<doc_id>/annotations | 在既有字段基础上支持可选 JSON `anchor`（`kind`: `text`/`box`，可选 `page` 与归一化 `rects`）；GET 返回解析后的 `anchor` 对象 |
+| GET /api/vocab | 返回 `items`（按未掌握优先、更新时间倒序） |
+| POST /api/vocab/extract | JSON `text`（可选 `doc_id`、`quote`）；调用当前模型拆解词根、词性、音标与释义并去重入库，返回 `added/items`；纳入 AI 限流 |
+| PATCH /api/vocab/<vocab_id> | JSON `mastered`（布尔值）；更新掌握状态并返回 `item`，不存在返回 404 |
+| DELETE /api/vocab/<vocab_id> | 删除单条词汇记录并返回 `ok`；不存在返回 404 |
+| POST /api/sky/generate | JSON `course_id`（空串自动选首个可用课程或未分组）；跨章节通读整门课程资料，AI 抽取无环知识点图谱并缓存，返回最新 `/api/sky` 结构；纳入 AI 限流 |
+
 ## 2026-11-10：主页面扩展（用户已授权）
 
 | 路由 | 契约 |

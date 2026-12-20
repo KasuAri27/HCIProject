@@ -8,7 +8,7 @@
   <script type="importmap">
   {"imports":{"three":"{{ url_for('static', filename='vendor/three/three.module.min.js') }}","three/addons/":"{{ url_for('static', filename='vendor/three/addons/') }}"}}
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='sky.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='sky.css', v='20261217b') }}">
 </head>
 <body class="sky-page">
   <header class="sky-bar">
@@ -30,21 +30,46 @@
         </header>
         <div class="ks-picker">
           <label for="ks-course">切换课程</label>
-          <select id="ks-course"></select>
+          <div class="ks-dropdown" id="ks-dropdown">
+            <select id="ks-course" class="ks-course-native" tabindex="-1"></select>
+            <button type="button" class="ks-dropdown-trigger" id="ks-course-trigger" aria-haspopup="listbox" aria-expanded="false">
+              <span class="ks-dropdown-label" id="ks-course-label">加载中…</span>
+              <span class="ks-dropdown-badge" id="ks-course-badge" hidden></span>
+              <svg class="ks-dropdown-caret" viewBox="0 0 12 8" aria-hidden="true"><path d="M1.5 1.75 6 6.25l4.5-4.5"/></svg>
+            </button>
+            <div class="ks-dropdown-menu" id="ks-course-menu" role="listbox" hidden></div>
+          </div>
+          <button type="button" class="ks-action-btn" id="ks-ai-generate" title="由 AI 跨章节通读整门课程资料，提炼核心知识点与前置关系">AI 生成图谱</button>
+          <button type="button" class="ks-action-btn is-ghost" id="ks-tour-replay" title="查看操作引导">引导</button>
         </div>
         <div class="ks-legend" role="img" aria-label="节点状态：未解锁、待学习、学习中、已学完、已掌握">
-          <i class="ks-glyph" data-state="locked" title="未解锁"></i>
-          <i class="ks-glyph" data-state="ready" title="待学习"></i>
-          <i class="ks-glyph" data-state="learning" title="学习中"></i>
-          <i class="ks-glyph" data-state="done" title="已学完"></i>
-          <i class="ks-glyph" data-state="mastered" title="已掌握"></i>
+          <span class="ks-legend-item"><i class="ks-glyph" data-state="locked"></i><span>未解锁</span></span>
+          <span class="ks-legend-item"><i class="ks-glyph" data-state="ready"></i><span>待学习</span></span>
+          <span class="ks-legend-item"><i class="ks-glyph" data-state="learning"></i><span>学习中</span></span>
+          <span class="ks-legend-item"><i class="ks-glyph" data-state="done"></i><span>已学完</span></span>
+          <span class="ks-legend-item"><i class="ks-glyph" data-state="mastered"></i><span>已掌握</span></span>
         </div>
         <span class="ks-progress" aria-live="polite"></span>
-        <a class="ks-node-action" id="ks-node-action" hidden></a>
+        <div class="ks-node-panel" id="ks-node-panel" hidden>
+          <p class="ks-node-summary" id="ks-node-summary" hidden></p>
+          <a class="ks-node-action" id="ks-node-action" hidden></a>
+        </div>
         <div class="ks-error" role="status" hidden></div>
+        <div class="ks-tour" id="ks-tour" hidden role="dialog" aria-label="知识星空图操作引导">
+          <div class="ks-tour-ring" id="ks-tour-ring"></div>
+          <div class="ks-tour-card" id="ks-tour-card">
+            <div class="ks-tour-step" id="ks-tour-step"></div>
+            <h3 class="ks-tour-title" id="ks-tour-title"></h3>
+            <p class="ks-tour-desc" id="ks-tour-desc"></p>
+            <div class="ks-tour-actions">
+              <button type="button" class="ks-action-btn is-ghost" id="ks-tour-skip">跳过</button>
+              <button type="button" class="ks-action-btn" id="ks-tour-next">下一步</button>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   </main>
-  <script src="{{ url_for('static', filename='sky.js') }}"></script>
+  <script src="{{ url_for('static', filename='sky.js', v='20261217b') }}"></script>
 </body>
 </html>

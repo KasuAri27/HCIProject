@@ -249,12 +249,13 @@ function bindReader() {
     setRegionMode(false);
     // 拖拽太小则视为取消，大于 16px 则导出带红框的完整页截图。
     if (w < 16 || h < 16 || !rect.width || !rect.height) return;
-    const imageDataUrl = capturePageImage(page, {
+    const regionRect = {
       x: Math.min(x1, x2) / rect.width,
       y: Math.min(y1, y2) / rect.height,
       w: w / rect.width,
       h: h / rect.height,
-    });
+    };
+    const imageDataUrl = capturePageImage(page, regionRect);
     if (imageDataUrl) {
       const anchorRect = {
         left: rect.left + Math.min(x1, x2),
@@ -262,7 +263,7 @@ function bindReader() {
         right: rect.left + Math.max(x1, x2),
         bottom: rect.top + Math.max(y1, y2),
       };
-      window.dispatchEvent(new CustomEvent("learning:pdf-capture", { detail: { page, imageDataUrl, mode: "region", anchorRect } }));
+      window.dispatchEvent(new CustomEvent("learning:pdf-capture", { detail: { page, imageDataUrl, mode: "region", anchorRect, regionRect } }));
     }
   });
   document.addEventListener("keydown", (event) => {

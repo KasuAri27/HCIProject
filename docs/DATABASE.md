@@ -58,3 +58,10 @@ python -c "from app import store; store.init_db()"
 - 旧 API 未指定 `thread_id` 时继续使用该文件稳定的默认会话。新客户端显式发送会话 ID；不将其他会话历史混入模型上下文。
 - 当前会话按文件保存在 `app_state` 的 `selected_thread:<doc_id>` 键中。清空学习记录时同时清空会话和当前会话选择，保留课程、文件关联及资料。
 - 回退时先停止服务，再用升级前的 SQLite 备份恢复数据库；保留现有原文件目录。不要在运行中的库上覆盖数据库文件。
+
+
+## 2026-12-16：精细批注锚点、英语词汇本与 AI 星空图缓存（用户已授权）
+
+- `annotations` 表新增向后兼容列 `anchor_json TEXT NOT NULL DEFAULT ''`（由 `init_db` 通过 `_ensure_column` 自动补列），保存高亮形态（`text` / `box`）、PDF 页码与归一化百分比矩形坐标，用于正文底色高亮与图表边框高亮。
+- 新增 `vocab_items` 表，按 `word_key`（小写词形）唯一保存 AI 拆解后的音标、词性、词根词缀、释义、例句、来源文档与掌握状态（`mastered`）。
+- 新增 `sky_graphs` 表，按 `course_id` 缓存 AI 跨章节整书抽取的知识星空图谱 JSON 及文档版本指纹（`fingerprint`），读取时仍实时叠加最新学习进度。
