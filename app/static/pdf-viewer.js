@@ -277,6 +277,9 @@ function bindReader() {
   el.container.addEventListener("scroll", () => {
     if (!currentPdf) return;
     updatePageStatus();
+    el.pageStatus.hidden = false;
+    clearTimeout(pageTimer);
+    pageTimer = setTimeout(() => { el.pageStatus.hidden = true; }, 1100);
   }, { passive: true });
   let lastWidth = 0;
   const observer = new ResizeObserver(() => {
