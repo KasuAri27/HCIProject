@@ -42,7 +42,6 @@ const ui = () => ({
   zoomInput: document.getElementById("pdf-zoom-input"),
   zoomReset: document.getElementById("pdf-zoom-reset"),
   zoomIn: document.getElementById("pdf-zoom-in"),
-  askPage: document.getElementById("pdf-ask-page"),
   askRegion: document.getElementById("pdf-ask-region"),
 });
 
@@ -193,13 +192,6 @@ function bindReader() {
     }
   });
   el.zoomInput?.addEventListener("change", commitZoomInput);
-  el.askPage?.addEventListener("click", () => {
-    const page = viewer?.currentPageNumber || 1;
-    const imageDataUrl = capturePageImage(page);
-    if (!imageDataUrl) return;
-    setRegionMode(false);
-    window.dispatchEvent(new CustomEvent("learning:pdf-capture", { detail: { page, imageDataUrl, mode: "page" } }));
-  });
   el.askRegion?.addEventListener("click", () => setRegionMode(!regionMode));
 
   // 单次框选模式：在某页上拖出红框后，导出带红框标记的完整该页画面给 AI。

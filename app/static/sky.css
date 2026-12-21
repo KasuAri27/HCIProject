@@ -1,25 +1,27 @@
-  /* 页面骨架：顶栏 + 占满剩余高度的星空舞台。用 dvh 避免移动端地址栏伸缩造成滚动条。 */
+  /* 页面骨架：与主页一致的左侧导航栏 + 占满剩余空间的星空舞台；窄屏自动折回顶栏。 */
   body.sky-page {
-    display: flex; flex-direction: column; height: 100vh; height: 100dvh;
+    display: flex; flex-direction: row; height: 100vh; height: 100dvh;
     margin: 0; overflow: hidden; background: #060c17; color: #e8f1f0;
     font: 13px/1.5 "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
   }
   .sky-bar {
-    display: flex; align-items: center; justify-content: space-between; flex: none; gap: 10px;
-    min-height: 48px; padding: 0 20px; border-bottom: 1px solid rgba(216, 184, 122, 0.2);
-    background: #060c17;
+    display: flex; flex-direction: column; align-items: stretch; flex: 0 0 184px; gap: 12px;
+    padding: 18px 12px; border-right: 1px solid rgba(216, 184, 122, 0.2);
+    background: #07101e;
   }
-  .sky-bar nav { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-  .sky-bar a { color: #8aa3aa; text-decoration: none; border-radius: 6px; padding: 5px 9px; white-space: nowrap; }
+  .sky-bar nav { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+  .sky-bar a { color: #8aa3aa; text-decoration: none; border-radius: 7px; padding: 8px 11px; white-space: nowrap; font-size: 13.5px; }
   .sky-bar a:hover { color: #e8f1f0; background: rgba(255, 255, 255, 0.06); }
   .sky-bar a[aria-current="page"] { color: #d8b87a; background: rgba(216, 184, 122, 0.14); font-weight: 600; }
   .sky-bar a:focus-visible { outline: 2px solid rgba(216, 184, 122, 0.6); outline-offset: 1px; }
-  .sky-bar .sky-brand { color: #d8b87a; font-weight: 600; letter-spacing: 0.04em; padding-left: 0; }
-  @media (max-width: 520px) {
-    .sky-bar { padding: 4px 12px; gap: 6px; }
+  .sky-bar .sky-brand { color: #d8b87a; font-weight: 600; font-size: 15px; letter-spacing: 0.04em; padding: 4px 10px; }
+  @media (max-width: 720px) {
+    body.sky-page { flex-direction: column; }
+    .sky-bar { flex: none; flex-direction: row; align-items: center; justify-content: space-between; min-height: 46px; padding: 4px 12px; gap: 6px; border-right: 0; border-bottom: 1px solid rgba(216, 184, 122, 0.2); }
+    .sky-bar nav { flex-direction: row; flex-wrap: wrap; }
     .sky-bar a { padding: 4px 6px; font-size: 12px; }
   }
-  .sky-main { flex: 1; min-height: 0; }
+  .sky-main { flex: 1; min-width: 0; min-height: 0; }
 
   /* 设计方向：夜间天球仪。深墨蓝夜空 + 黄铜刻度环 + 会发光的水体；
      水位表示学习进度，青色为学习中，淡青为学完，琥珀为已掌握。 */

@@ -804,30 +804,8 @@
         }`,
     });
   }
-  const ARC_STEPS = 20;
-  // 节点连线改为纯三角面细管 Mesh（绕开 Windows ANGLE 下动态 gl.LINES 偶发顶点乱飞伪影）。
-  function createEdgeMesh(material, thickness) {
-    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
-    mesh.frustumCulled = false;
-    mesh.visible = false;
-    mesh.userData.thickness = thickness;
-    scene.add(mesh);
-    return mesh;
-  }
-  const mutedLines = createEdgeMesh(lineMaterial("#4f9bb0", 0.46, 0), 0.0045);
-  const activeLines = createEdgeMesh(lineMaterial("#f0cf8b", 0.85, 1), 0.0072);
-
-  // 两点之间：方向沿大圆弧插值、半径线性插值；与原点相连的边保持直线（辐条）
-  function arcPoint(a, b, t, out) {
-    const ra = a.length(), rb = b.length();
-    if (ra < 1e-3 || rb < 1e-3) return out.lerpVectors(a, b, t);
-    const omega = Math.acos(THREE.MathUtils.clamp(a.dot(b) / (ra * rb), -1, 1));
-    if (omega < 1e-3) return out.lerpVectors(a, b, t);
-    const w = Math.sin(omega);
-    out.copy(a).multiplyScalar(Math.sin((1 - t) * omega) / (w * ra)).addScaledVector(b, Math.sin(t * omega) / (w * rb));
-    // 弧线中段略微外抬，像悬在球面上方的轨道
-    return out.multiplyScalar((ra + (rb - ra) * t) * (1 + 0.035 * Math.sin(Math.PI * t)));
-  }
+  // 按答辩稳定性要求暂不渲染节点动态连接线，保留数据结构与交互逻辑。
+  const activeLines = { visible: false, material: { uniforms: { uFlow: { value: 0 } } } };
 
   // 黄铜刻度环：三道倾斜的环 + 每 5° 一格、每 30° 一长格的刻度
   const brassRing = lineMaterial("#d8b87a", 0.2, 0);
@@ -925,97 +903,8 @@
     return hop === 1 ? (learned ? 0.15 : 0.105) : (learned ? 0.08 : 0.058);
   }
 
-  function fillLines(mesh, list) {
-    if (!list.length) {
-      mesh.visible = false;
-      return;
-    }
-    const r = mesh.userData.thickness || 0.0055;
-    const sides = 3;
-    const posArr = [];
-    const sArr = [];
-    const dimArr = [];
-    const pts = [];
-    const sVals = [];
-    const tang = new THREE.Vector3();
-    const refUp = new THREE.Vector3();
-    const uVec = new THREE.Vector3();
-    const vVec = new THREE.Vector3();
-    const ringA = Array.from({ length: sides }, () => new THREE.Vector3());
-    const ringB = Array.from({ length: sides }, () => new THREE.Vector3());
-    const angles = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3];
-    const cosA = angles.map(Math.cos);
-    const sinA = angles.map(Math.sin);
-    const pushVert = (v, s, d) => {
-      posArr.push(v.x, v.y, v.z);
-      sArr.push(s);
-      dimArr.push(d);
-    };
-
-    for (const [from, to] of list) {
-      const a = current[from], b = current[to];
-      if (!a || !b) continue;
-      const chord = a.distanceTo(b);
-      if (!(chord > 1e-4)) continue;
-      const start = (radius[from] * 1.2) / chord;
-      const end = 1 - (radius[to] * 1.2) / chord;
-      if (!(end - start > 0.03)) continue;
-      const dim = Math.min(fade[from], fade[to]) ** 2;
-      pts.length = 0;
-      sVals.length = 0;
-      let travelled = start * chord;
-      for (let step = 0; step <= ARC_STEPS; step++) {
-        const p = new THREE.Vector3();
-        arcPoint(a, b, start + ((end - start) * step) / ARC_STEPS, p);
-        if (step > 0) travelled += pts[step - 1].distanceTo(p);
-        pts.push(p);
-        sVals.push(travelled);
-      }
-      for (let step = 0; step < ARC_STEPS; step++) {
-        const p0 = pts[step];
-        const p1 = pts[step + 1];
-        tang.subVectors(p1, p0);
-        if (tang.lengthSq() < 1e-10) continue;
-        tang.normalize();
-        if (Math.abs(tang.y) < 0.9) refUp.set(0, 1, 0);
-        else refUp.set(1, 0, 0);
-        uVec.crossVectors(tang, refUp).normalize();
-        vVec.crossVectors(tang, uVec).normalize();
-        for (let k = 0; k < sides; k++) {
-          ringA[k].copy(p0).addScaledVector(uVec, r * cosA[k]).addScaledVector(vVec, r * sinA[k]);
-          ringB[k].copy(p1).addScaledVector(uVec, r * cosA[k]).addScaledVector(vVec, r * sinA[k]);
-        }
-        const s0 = sVals[step];
-        const s1 = sVals[step + 1];
-        for (let k = 0; k < sides; k++) {
-          const kn = (k + 1) % sides;
-          pushVert(ringA[k], s0, dim);
-          pushVert(ringB[k], s1, dim);
-          pushVert(ringB[kn], s1, dim);
-          pushVert(ringA[k], s0, dim);
-          pushVert(ringB[kn], s1, dim);
-          pushVert(ringA[kn], s0, dim);
-        }
-      }
-    }
-
-    if (!posArr.length) {
-      mesh.visible = false;
-      return;
-    }
-    const nextGeo = new THREE.BufferGeometry();
-    nextGeo.setAttribute("position", new THREE.Float32BufferAttribute(posArr, 3));
-    nextGeo.setAttribute("aS", new THREE.Float32BufferAttribute(sArr, 1));
-    nextGeo.setAttribute("aDim", new THREE.Float32BufferAttribute(dimArr, 1));
-    mesh.geometry.dispose();
-    mesh.geometry = nextGeo;
-    mesh.visible = true;
-  }
   function updateEdges() {
-    const muted = [], active = [];
-    for (const edge of edges) (edge.includes(selected) ? active : muted).push(edge);
-    fillLines(mutedLines, muted);
-    fillLines(activeLines, active);
+    /* 节点连接线已关闭渲染，避免动态连线伪影影响演示。 */
   }
 
   function projectLabels() {

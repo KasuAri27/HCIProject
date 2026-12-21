@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>学习工具 · 学习助手</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='function-tool.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='vocab-tool.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='function-tool.css', v='20261221') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='vocab-tool.css', v='20261221') }}">
 </head>
 <body class="tools-page">
   <header class="tools-header">
@@ -29,6 +29,6 @@
     {% include "_vocab_tool.html" %}
   </main>
   <script src="{{ url_for('static', filename='function-tool.js') }}"></script>
-  <script src="{{ url_for('static', filename='vocab-tool.js') }}"></script>
+  <script src="{{ url_for('static', filename='vocab-tool.js', v='20261221') }}"></script>
 </body>
 </html>

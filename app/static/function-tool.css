@@ -1,27 +1,60 @@
-.tools-page { background: var(--panel); overflow: auto; }
-.tools-header { background: var(--page); border-bottom: 1px solid var(--rule-soft); }
-.tools-header-inner, .tools-content { width: min(1230px, calc(100% - 48px)); margin-inline: auto; }
+.tools-page {
+  background: var(--panel);
+  display: flex;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+}
+.tools-header {
+  flex: 0 0 196px;
+  background: var(--page);
+  border-right: 1px solid var(--rule-soft);
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
+  overflow: auto;
+}
 .tools-header-inner {
-  min-height: 59px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  padding: 18px 12px;
+}
+.tools-brand {
+  color: var(--ink);
+  font-weight: 650;
+  font-size: 15px;
+  text-decoration: none;
+  padding: 4px 10px;
+}
+.tools-header nav {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.tools-header nav a {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 3px 25px;
-}
-.tools-brand { color: var(--ink); font-weight: 650; text-decoration: none; }
-.tools-header nav { display: flex; align-items: stretch; flex-wrap: wrap; gap: 5px; }
-.tools-header nav a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 40px;
+  min-height: 38px;
   padding: 6px 11px;
   border-radius: 7px;
   color: var(--ink-2);
   text-decoration: none;
+  font-size: 13.5px;
 }
-.tools-header nav a:hover { background: var(--panel-2); }
+.tools-header nav a:hover { background: var(--panel-2); color: var(--ink); }
 .tools-header nav a[aria-current="page"] { background: var(--accent-wash); color: var(--accent-2); font-weight: 600; }
-.tools-content { padding-block: 26px 35px; }
+.tools-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  max-width: 1220px;
+  margin-inline: auto;
+  padding: 24px 28px 36px;
+}
 .function-tool-heading { margin: 0 0 17px; }
 .function-tool-heading h1 { margin: 0; font: 650 24px/1.3 var(--font-ui); }
 #function-tool :is(button, a, input, select):focus-visible, .tools-header a:focus-visible {
@@ -139,6 +172,11 @@
 .function-tool-calculation-grid output[data-error="true"] { color: #aa3039; }
 
 @media (max-width: 760px) {
+  .tools-page { flex-direction: column; }
+  .tools-header { flex: none; position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--rule-soft); }
+  .tools-header-inner { flex-direction: row; align-items: center; justify-content: space-between; padding: 10px 14px; gap: 6px 14px; }
+  .tools-header nav { flex-direction: row; flex-wrap: wrap; }
+  .tools-content { width: 100%; padding: 18px 14px 28px; }
   .function-tool-layout { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 620px) {

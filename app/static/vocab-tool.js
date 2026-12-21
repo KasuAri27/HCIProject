@@ -1,6 +1,6 @@
 (() => {
   const tabs = document.querySelectorAll(".tools-tab-btn");
-  const fnSection = document.querySelector(".function-tool");
+  const fnSection = document.getElementById("function-tool");
   const vocabSection = document.getElementById("vocab-tool");
   const addForm = document.getElementById("vocab-add-form");
   const inputEl = document.getElementById("vocab-input");
