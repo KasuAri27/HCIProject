@@ -848,6 +848,7 @@ def api_chat_post():
                 parsed["block_id"],
                 parsed.get("thread_id"),
                 parsed.get("image_data_url", ""),
+                parsed.get("page", 0),
             )
         )
     try:
@@ -859,6 +860,7 @@ def api_chat_post():
             parsed["block_id"],
             parsed.get("thread_id"),
             parsed.get("image_data_url", ""),
+            parsed.get("page", 0),
         )
     except (ValueError, llm.LLMError) as exc:
         return _llm_error(exc)

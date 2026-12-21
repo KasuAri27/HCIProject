@@ -1,4 +1,8 @@
 /* 学习工具页顶部标签切换与英语词汇本样式 */
+#function-tool[hidden],
+#vocab-tool[hidden] {
+  display: none !important;
+}
 .tools-switcher {
   display: inline-flex;
   gap: 6px;
@@ -24,7 +28,7 @@
 }
 
 .vocab-tool {
-  width: min(980px, 100%);
+  width: 100%;
   margin: 0 auto;
   display: grid;
   gap: 14px;

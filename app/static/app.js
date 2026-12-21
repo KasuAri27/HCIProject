@@ -44,7 +44,7 @@ let railLeftPinned = false;
 let pdfShellPromise = null;
 
 function getPdfShell() {
-  if (!pdfShellPromise) pdfShellPromise = import("./pdf-viewer.js?v=6.4.299-5");
+  if (!pdfShellPromise) pdfShellPromise = import("./pdf-viewer.js?v=6.4.299-6");
   return pdfShellPromise;
 }
 
@@ -705,7 +705,14 @@ function updateWorkspaceDocument() {
   $("workspace-chat-title").textContent = thread?.title || "AI 对话";
   const context = $("workspace-chat-context");
   context.hidden = !currentDoc;
-  context.textContent = currentDoc?.title || "";
+  if (currentDoc) {
+    const title = currentDoc.title || "";
+    context.textContent = currentViewMode === "pdf" && pdfReadingPage >= 1
+      ? `当前正在看 ${title} 第 ${pdfReadingPage} 页`
+      : `当前正在看 ${title}`;
+  } else {
+    context.textContent = "";
+  }
 }
 
 async function openWorkspaceThread(thread) {
@@ -1737,6 +1744,7 @@ docScroll.addEventListener("scroll", () => {
 });
 window.addEventListener("learning:pdf-page", (event) => {
   pdfReadingPage = event.detail.page;
+  updateWorkspaceDocument();
   scheduleChatSuggestions();
 });
 
@@ -2689,7 +2697,10 @@ async function sendChat(question, quote, imageDataUrl = "") {
   const sentBlockId =
     (pendingChatQuote && (pendingChatQuote.quote === sentQuote || pendingChatQuote.imageDataUrl === sentImage)
       ? pendingChatQuote.blockId
-      : (selection && selection.blockId)) || undefined;
+      : (selection && selection.blockId))
+    || (currentViewMode === "pdf" ? findBlockForPdfPage(pdfReadingPage) : (collectPosition()?.block_id || ""))
+    || undefined;
+  const sentPage = currentViewMode === "pdf" ? Number(pdfReadingPage || 1) : 0;
   try {
     const data = await consumeSse(
       "/api/chat",
@@ -2700,7 +2711,8 @@ async function sendChat(question, quote, imageDataUrl = "") {
         question: q || fallbackQuestion,
         quote: sentQuote || undefined,
         image_data_url: sentImage || undefined,
-        block_id: (sentQuote || sentImage) ? sentBlockId : undefined,
+        block_id: sentBlockId,
+        ...(sentPage >= 1 ? { page: sentPage } : {}),
         stream: true,
       },
       {
