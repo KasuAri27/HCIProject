@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>学习工具 · 学习助手</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='function-tool.css', v='20261221') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='vocab-tool.css', v='20261221') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='20261224') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='function-tool.css', v='20261224') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='vocab-tool.css', v='20261224') }}">
 </head>
 <body class="tools-page">
   <header class="tools-header">
@@ -15,7 +15,8 @@
       <nav aria-label="学习导航">
         <a href="{{ url_for('index') }}">工作台</a>
         <a href="{{ url_for('sky_page') }}">知识星空图</a>
-        <a href="{{ url_for('tools_page') }}" aria-current="page">学习工具</a>
+        <a href="{{ url_for('tools_page') }}" data-nav-tool="function" aria-current="page">学习工具</a>
+        <a href="{{ url_for('tools_page') }}?tab=vocab" data-nav-tool="vocab">英语词汇本</a>
         <a href="{{ url_for('index') }}?panel=user">设置</a>
       </nav>
     </div>
@@ -28,7 +29,7 @@
     {% include "_function_tool.html" %}
     {% include "_vocab_tool.html" %}
   </main>
-  <script src="{{ url_for('static', filename='function-tool.js') }}"></script>
-  <script src="{{ url_for('static', filename='vocab-tool.js', v='20261221') }}"></script>
+  <script src="{{ url_for('static', filename='function-tool.js', v='20261224') }}"></script>
+  <script src="{{ url_for('static', filename='vocab-tool.js', v='20261224') }}"></script>
 </body>
 </html>

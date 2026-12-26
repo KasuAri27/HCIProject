@@ -29,9 +29,18 @@ def _extract_json_array(raw: str) -> list[dict]:
     end = text.rfind("]")
     if start != -1 and end > start:
         text = text[start : end + 1]
+    else:
+        # 兼容部分模型查询单个单词时直接返回 JSON 对象 {...} 的情况
+        obj_start = text.find("{")
+        obj_end = text.rfind("}")
+        if obj_start != -1 and obj_end > obj_start:
+            text = text[obj_start : obj_end + 1]
     data = json.loads(text)
-    if isinstance(data, dict) and isinstance(data.get("items"), list):
-        data = data["items"]
+    if isinstance(data, dict):
+        if isinstance(data.get("items"), list):
+            data = data["items"]
+        elif str(data.get("word") or "").strip():
+            data = [data]
     if not isinstance(data, list):
         raise ValueError("AI 返回的词汇格式不是数组")
     return [item for item in data if isinstance(item, dict) and str(item.get("word") or "").strip()]

@@ -94,10 +94,9 @@ function renderModelList(provider) {
           <span aria-hidden="true"></span>
         </label>
         <span class="model-id">${pageEscape(model.id)}</span>
-        ${isActive ? '<span class="model-current">首页正在用</span>' : ""}
-        <button type="button" class="text-btn" data-role="activate"${
-          model.enabled ? "" : " disabled"
-        }>设为当前</button>
+        ${isActive
+          ? '<span class="model-current">首页正在用</span>'
+          : `<button type="button" class="text-btn" data-role="activate"${model.enabled ? "" : " disabled"}>设为当前</button>`}
       </div>`;
     })
     .join("");

@@ -11,7 +11,37 @@
   ]);
   const superscript = new Map(Array.from("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", (character, index) =>
     [character, "0123456789-+"[index]]));
-  const equationPrefix = /^(?:y|f\d*\s*\(\s*x\s*\))\s*=\s*/i;
+  const equationPrefix = /^(?:y|[a-z]\d*\s*\(\s*x\s*\))\s*=\s*/i;
+  const fnNamesByLen = Array.from(functions.keys()).sort((a, b) => b.length - a.length);
+
+  // 拆分黏连写法（如 sinx、lnx、pix、ex），让自然数学输入无需严格加乘号或括号也能解析。
+  function expandGluedToken(token) {
+    if (functions.has(token) || token === "x" || token === "pi" || token === "e") return [token];
+    for (const name of fnNamesByLen) {
+      if (token.startsWith(name) && token.length > name.length) {
+        const rest = token.slice(name.length);
+        if (rest === "x" || rest === "pi" || rest === "e") return [name, rest];
+      }
+    }
+    if (token === "pix") return ["pi", "x"];
+    if (token === "ex") return ["e", "x"];
+    if (token === "xpi") return ["x", "pi"];
+    if (token === "xe") return ["x", "e"];
+    return [token];
+  }
+
+  // 支持负底数奇次方根（如 x^(1/3) 在 x < 0 时返回实数根而非 NaN）。
+  function realPow(base, exp) {
+    if (base >= 0 || Number.isInteger(exp)) return base ** exp;
+    for (const q of [3, 5, 7, 9]) {
+      const p = Math.round(exp * q);
+      if (Math.abs(exp - p / q) < 1e-9) {
+        const mag = (-base) ** (p / q);
+        return Math.abs(p) % 2 === 1 ? -mag : mag;
+      }
+    }
+    return base ** exp;
+  }
 
   // 表达式只经过数学记号和白名单运算，用户输入不会作为脚本执行。
   function compile(source, allowVariable = true) {
@@ -19,10 +49,11 @@
       .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+/g, (part) => `^(${Array.from(part, (ch) => superscript.get(ch)).join("")})`)
       .normalize("NFKC").toLowerCase()
       .replace(equationPrefix, "")
-      .replace(/[−–]/g, "-").replace(/[×·⋅]/g, "*").replace(/÷/g, "/").replace(/\*\*/g, "^");
+      .replace(/[−–—]/g, "-").replace(/[×·⋅]/g, "*").replace(/÷/g, "/").replace(/\*\*/g, "^");
     if (!text) throw new Error("请输入表达式");
     const tokens = [];
-    const lexer = /\s+|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|log2|[a-z]+|[π√+\-*/^()|]/y;
+    // 仅将形如 1e-5 或 1e12 的科学计数法合并，避免把 2e+1（2×e+1）误判成 20。
+    const lexer = /\s+|(?:\d+(?:\.\d*)?|\.\d+)(?:e-\d+|e\+?\d{2,})?|log2|[a-z]+|[π√+\-*/^()|]/y;
     while (lexer.lastIndex < text.length) {
       const start = lexer.lastIndex;
       const match = lexer.exec(text);
@@ -32,7 +63,7 @@
       if (/^[0-9.]/.test(token) && /^[0-9.]/.test(tokens[tokens.length - 1] || "")) {
         throw new Error("两个数值之间缺少运算符");
       }
-      tokens.push(token);
+      for (const piece of expandGluedToken(token)) tokens.push(piece);
     }
     let index = 0;
     let bars = 0;
@@ -72,15 +103,17 @@
       }
       const fn = functions.get(token);
       if (!fn) throw new Error(`无法识别「${token}」`);
-      if (!take("(")) throw new Error(`${token} 的参数需要括号`);
-      const body = enclosed(")");
-      return (x) => fn(body(x));
+      // 兼容 sin^2(x) 写法：先取指数，再解析函数参数。
+      let fnExp = null;
+      if (take("^")) fnExp = unary();
+      const body = take("(") ? enclosed(")") : power();
+      return fnExp ? (x) => realPow(fn(body(x)), fnExp(x)) : (x) => fn(body(x));
     }
     function power() {
       const base = atom();
       if (!take("^")) return base;
       const exponent = unary();
-      return (x) => base(x) ** exponent(x);
+      return (x) => realPow(base(x), exponent(x));
     }
     function unary() {
       if (take("+")) return unary();
@@ -247,7 +280,34 @@
   const series = [];
   let nextId = 1;
   let editing = null;
-  let range = { xMin: -8, xMax: 8, yMin: -5, yMax: 5 };
+  const plotNotice = byId("function-plot-notice");
+  const clearAllBtn = byId("function-clear-all");
+  const fitViewBtn = byId("function-fit-view");
+  const resetViewBtn = byId("function-reset-view");
+  const DEFAULT_RANGE = { xMin: -8, xMax: 8, yMin: -5, yMax: 5 };
+  let range = { ...DEFAULT_RANGE };
+  let previewEntry = null;
+
+  function syncRangeInputs() {
+    byId("function-x-min").value = format(range.xMin);
+    byId("function-x-max").value = format(range.xMax);
+    byId("function-y-min").value = format(range.yMin);
+    byId("function-y-max").value = format(range.yMax);
+  }
+
+  function updatePreview() {
+    const raw = expression.value.trim().replace(equationPrefix, "");
+    if (!raw) {
+      previewEntry = null;
+      return;
+    }
+    try {
+      const fn = compile(raw);
+      previewEntry = { id: "preview", source: raw, fn, color: "#087d82", isPreview: true };
+    } catch {
+      previewEntry = null;
+    }
+  }
 
   function svg(tag, attributes, content) {
     const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -271,7 +331,9 @@
   }
 
   function drawPlot() {
-    const width = plot.clientWidth, height = plot.clientHeight;
+    const rect = plot.getBoundingClientRect();
+    const width = Math.round(rect.width || plot.clientWidth);
+    const height = Math.round(rect.height || plot.clientHeight);
     if (width < 100 || height < 100) return;
     const left = width < 360 ? 41 : 47, right = width - 15, top = 15, bottom = height - 25;
     const { xMin, xMax, yMin, yMax } = range;
@@ -296,13 +358,22 @@
     }
     const paths = svg("g", { "clip-path": "url(#function-plot-clip)" });
     const samples = Math.min(1000, Math.max(280, Math.ceil(width * 1.4)));
-    for (const entry of series) {
+    const drawList = [...series];
+    if (previewEntry && !series.some((item) => item.source === previewEntry.source)) {
+      drawList.push(previewEntry);
+    }
+    let outOfViewCount = 0;
+    for (const entry of drawList) {
       const commands = [];
       let prior = null;
+      let hasFinite = false;
+      let inView = false;
       for (let i = 0; i <= samples; i++) {
         const x = xMin + xSpan * i / samples;
         const y = entry.fn(x);
         if (!Number.isFinite(y)) { prior = null; continue; }
+        hasFinite = true;
+        if (y >= yMin && y <= yMax) inView = true;
         let join = Boolean(prior);
         if (prior) {
           const middle = entry.fn((x + prior.x) / 2);
@@ -314,9 +385,25 @@
         commands.push(`${join ? "L" : "M"}${px(x).toFixed(2)} ${boundedY.toFixed(2)}`);
         prior = { x, y };
       }
-      paths.append(svg("path", { d: commands.join(" "), fill: "none", stroke: entry.color,
-        "stroke-width": entry.id === editing ? 2.5 : 1.8, "stroke-linejoin": "round",
-        "stroke-linecap": "round", "data-function-id": entry.id }));
+      if (hasFinite && !inView) outOfViewCount++;
+      const attrs = {
+        d: commands.join(" "), fill: "none", stroke: entry.color,
+        "stroke-width": entry.id === editing ? 2.5 : (entry.isPreview ? 2 : 1.8),
+        "stroke-linejoin": "round", "stroke-linecap": "round", "data-function-id": entry.id,
+      };
+      if (entry.isPreview) {
+        attrs["stroke-dasharray"] = "6 4";
+        attrs.opacity = "0.75";
+      }
+      paths.append(svg("path", attrs));
+    }
+    if (plotNotice) {
+      if (outOfViewCount > 0) {
+        plotNotice.textContent = "有函数曲线超出当前纵轴范围，可滚轮缩放或点击「自动适应」。";
+        plotNotice.hidden = false;
+      } else {
+        plotNotice.hidden = true;
+      }
     }
     layers.push(paths);
     plot.setAttribute("viewBox", `0 0 ${width} ${height}`);
@@ -381,6 +468,7 @@
     for (const form of [integralForm, limitForm]) form.querySelector("button").disabled = !series.length;
     byId("function-save").textContent = editing === null ? "添加函数" : "保存函数";
     byId("function-new").hidden = editing === null;
+    if (clearAllBtn) clearAllBtn.hidden = series.length === 0;
     plot.setAttribute("aria-label", series.length ? `函数坐标图，${series.map(label).join("；")}` : "函数坐标图");
     drawPlot();
   }
@@ -434,26 +522,124 @@
       }
       errorAt("function-editor-error");
       clearResults();
+      updatePreview();
       refreshSeries(entry.id);
     } catch (error) {
       errorAt("function-editor-error", error.message);
       expression.focus();
     }
   });
-  byId("function-new").addEventListener("click", () => { resetEditor(); expression.focus(); });
-  expression.addEventListener("input", () => errorAt("function-editor-error"));
+  byId("function-new").addEventListener("click", () => { resetEditor(); updatePreview(); expression.focus(); });
+  clearAllBtn?.addEventListener("click", () => {
+    series.length = 0;
+    previewEntry = null;
+    resetEditor();
+    clearResults();
+    expression.focus();
+  });
+  fitViewBtn?.addEventListener("click", () => {
+    const active = [...series, ...(previewEntry ? [previewEntry] : [])];
+    if (!active.length) return;
+    const ys = [];
+    for (const entry of active) {
+      for (let i = 0; i <= 200; i++) {
+        const x = range.xMin + (range.xMax - range.xMin) * i / 200;
+        const y = entry.fn(x);
+        if (Number.isFinite(y) && Math.abs(y) < 1e6) ys.push(y);
+      }
+    }
+    if (!ys.length) return;
+    ys.sort((a, b) => a - b);
+    // 裁掉极端 2% 奇点值，聚焦曲线主体区间
+    const lo = ys[Math.floor(ys.length * 0.02)];
+    const hi = ys[Math.min(ys.length - 1, Math.ceil(ys.length * 0.98))];
+    const span = Math.max(2, hi - lo);
+    const pad = span * 0.2;
+    range = { ...range, yMin: lo - pad, yMax: hi + pad };
+    syncRangeInputs();
+    errorAt("function-range-error");
+    drawPlot();
+  });
+  resetViewBtn?.addEventListener("click", () => {
+    range = { ...DEFAULT_RANGE };
+    syncRangeInputs();
+    errorAt("function-range-error");
+    drawPlot();
+  });
+  expression.addEventListener("input", () => {
+    errorAt("function-editor-error");
+    updatePreview();
+    drawPlot();
+  });
   byId("function-keypad").addEventListener("click", (event) => {
     const key = event.target.closest("button");
     if (!key) return;
-    const start = expression.selectionStart, end = expression.selectionEnd;
+    const start = expression.selectionStart ?? expression.value.length;
+    const end = expression.selectionEnd ?? expression.value.length;
+    const before = expression.value.slice(0, start).trimEnd();
+    const needsBase = !before || /[+\-−*×/÷(^=]$/.test(before);
     const prefix = key.dataset.wrap;
-    const value = prefix === undefined ? key.dataset.insert : `${prefix}(${expression.value.slice(start, end)})`;
+    let value;
+    let cursorOffset = null;
+    if (prefix === "^") {
+      // 点 xⁿ 时若前面没有底数，自动补齐 x^()，避免直接生成非法表达式 ^()
+      const selectedText = expression.value.slice(start, end);
+      const basePrefix = needsBase && !selectedText ? "x^(" : (selectedText ? `${selectedText}^(` : "^(");
+      value = `${basePrefix})`;
+      cursorOffset = basePrefix.length;
+    } else if (prefix !== undefined) {
+      const selectedText = expression.value.slice(start, end);
+      value = `${prefix}(${selectedText})`;
+      if (!selectedText) cursorOffset = prefix.length + 1;
+    } else if (key.dataset.insert === "^2" && needsBase && start === end) {
+      // 点 x² 时若前面没有底数，自动插入 x^2
+      value = "x^2";
+    } else {
+      value = key.dataset.insert;
+    }
     if (expression.value.length - (end - start) + value.length > expression.maxLength) return;
     expression.setRangeText(value, start, end, "end");
     expression.focus();
-    if (prefix !== undefined && start === end) expression.setSelectionRange(start + prefix.length + 1, start + prefix.length + 1);
+    if (cursorOffset !== null) expression.setSelectionRange(start + cursorOffset, start + cursorOffset);
     errorAt("function-editor-error");
+    updatePreview();
+    drawPlot();
   });
+  // 支持坐标图滚轮缩放与鼠标拖拽平移
+  plot.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    const factor = event.deltaY > 0 ? 1.15 : 0.87;
+    const cx = (range.xMin + range.xMax) / 2;
+    const cy = (range.yMin + range.yMax) / 2;
+    const hx = (range.xMax - range.xMin) * factor / 2;
+    const hy = (range.yMax - range.yMin) * factor / 2;
+    if (hx < 1e-5 || hy < 1e-5 || hx > 1e8 || hy > 1e8) return;
+    range = { xMin: cx - hx, xMax: cx + hx, yMin: cy - hy, yMax: cy + hy };
+    syncRangeInputs();
+    drawPlot();
+  }, { passive: false });
+  let panState = null;
+  plot.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    const rect = plot.getBoundingClientRect();
+    panState = { x: event.clientX, y: event.clientY, range: { ...range }, w: rect.width || 1, h: rect.height || 1 };
+    plot.setPointerCapture(event.pointerId);
+  });
+  plot.addEventListener("pointermove", (event) => {
+    if (!panState) return;
+    const dx = (event.clientX - panState.x) / panState.w * (panState.range.xMax - panState.range.xMin);
+    const dy = (event.clientY - panState.y) / panState.h * (panState.range.yMax - panState.range.yMin);
+    range = {
+      xMin: panState.range.xMin - dx,
+      xMax: panState.range.xMax - dx,
+      yMin: panState.range.yMin + dy,
+      yMax: panState.range.yMax + dy,
+    };
+    syncRangeInputs();
+    drawPlot();
+  });
+  plot.addEventListener("pointerup", () => { panState = null; });
+  plot.addEventListener("pointercancel", () => { panState = null; });
   byId("function-range-form").addEventListener("submit", (event) => {
     event.preventDefault();
     try {

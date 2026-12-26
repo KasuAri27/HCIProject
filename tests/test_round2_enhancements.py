@@ -116,6 +116,28 @@ class Round2EnhancementTests(BaseTest):
         cached_course = next(c for c in cached_res["courses"] if c["id"] == course["id"])
         self.assertEqual(cached_course["mode"], "ai")
 
+    def test_vocab_extract_accepts_single_json_object(self):
+        """回归测试：部分模型查单个词返回 JSON 对象而非数组时也应正常入库。"""
+        single_obj = json.dumps(
+            {
+                "word": "ubiquitous",
+                "phonetic": "/juːˈbɪkwɪtəs/",
+                "part_of_speech": "adj.",
+                "roots": "ubique(处处) + -ous → 无处不在的",
+                "meaning": "普遍存在的",
+                "example": "Smartphones are ubiquitous.",
+            },
+            ensure_ascii=False,
+        )
+        with (
+            patch("app.api_config.is_configured", return_value=True),
+            patch("app.api_config.llm_kwargs", return_value={"api_base": "https://example.com", "api_key": "k", "model": "m", "timeout": 10}),
+            patch("app.llm.chat", return_value=single_obj),
+        ):
+            res = self.client.post("/api/vocab/extract", json={"text": "ubiquitous"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.get_json()["added"][0]["word"], "ubiquitous")
+
 
 if __name__ == "__main__":
     unittest.main()

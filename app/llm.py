@@ -53,13 +53,17 @@ def chat_stream(messages: list, api_base: str, api_key: str, model: str,
                     if event.get("error"):
                         raise LLMError("模型服务返回生成错误")
                     choices = event.get("choices") or []
-                    text = choices[0].get("delta", {}).get("content") if choices else None
+                    delta = (choices[0].get("delta") if choices and isinstance(choices[0], dict) else None) or {}
+                    text = delta.get("content") if isinstance(delta, dict) else None
                 except (ValueError, AttributeError, TypeError, IndexError) as exc:
                     raise LLMError("模型流式响应格式异常") from exc
                 if isinstance(text, str) and text:
                     yield text
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:500]
+        lower = detail.lower()
+        if exc.code == 400 and any(k in lower for k in ("image_url", "vision", "multimodal", "image", "unknown variant")):
+            raise LLMError("当前模型不支持图片输入，请在「设置 → API 配置」切换到支持视觉的模型（如智谱 GLM-4V / Qwen-VL）后重试。") from exc
         raise LLMError(f"LLM API 返回 HTTP {exc.code}: {detail}") from exc
     except urllib.error.URLError as exc:
         raise LLMError(f"LLM API 网络错误: {exc.reason}") from exc

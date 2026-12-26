@@ -823,6 +823,8 @@ def _sse_response(events):
                 yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
         except (ValueError, llm.LLMError) as exc:
             yield f"data: {json.dumps({'error': str(exc)}, ensure_ascii=False)}\n\n"
+        except Exception as exc:
+            yield f"data: {json.dumps({'error': f'生成过程出现内部异常：{exc}'}, ensure_ascii=False)}\n\n"
         finally:
             events.close()
     return Response(

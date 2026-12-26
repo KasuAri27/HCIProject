@@ -8,7 +8,7 @@
   <script type="importmap">
   {"imports":{"three":"{{ url_for('static', filename='vendor/three/three.module.min.js') }}","three/addons/":"{{ url_for('static', filename='vendor/three/addons/') }}"}}
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='sky.css', v='20261221') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='sky.css', v='20261224') }}">
 </head>
 <body class="sky-page">
   <header class="sky-bar">
@@ -17,6 +17,7 @@
       <a href="{{ url_for('index') }}">工作台</a>
       <a href="{{ url_for('sky_page') }}" aria-current="page">知识星空图</a>
       <a href="{{ url_for('tools_page') }}">学习工具</a>
+      <a href="{{ url_for('tools_page') }}?tab=vocab">英语词汇本</a>
       <a class="sky-settings-link" href="{{ url_for('index') }}?panel=user">设置</a>
     </nav>
   </header>
@@ -39,11 +40,11 @@
             </button>
             <div class="ks-dropdown-menu" id="ks-course-menu" role="listbox" hidden></div>
           </div>
+          <button type="button" class="ks-action-btn is-ghost" id="ks-reset-view" hidden title="返回三维全景视角">返回全景</button>
           <button type="button" class="ks-action-btn" id="ks-ai-generate" title="由 AI 跨章节通读整门课程资料，提炼核心知识点与前置关系">AI 生成图谱</button>
           <button type="button" class="ks-action-btn is-ghost" id="ks-tour-replay" title="查看操作引导">引导</button>
         </div>
-        <div class="ks-legend" role="img" aria-label="节点状态：未解锁、待学习、学习中、已学完、已掌握">
-          <span class="ks-legend-item"><i class="ks-glyph" data-state="locked"></i><span>未解锁</span></span>
+        <div class="ks-legend" role="img" aria-label="节点状态：待学习、学习中、已学完、已掌握">
           <span class="ks-legend-item"><i class="ks-glyph" data-state="ready"></i><span>待学习</span></span>
           <span class="ks-legend-item"><i class="ks-glyph" data-state="learning"></i><span>学习中</span></span>
           <span class="ks-legend-item"><i class="ks-glyph" data-state="done"></i><span>已学完</span></span>
@@ -51,8 +52,16 @@
         </div>
         <span class="ks-progress" aria-live="polite"></span>
         <div class="ks-node-panel" id="ks-node-panel" hidden>
+          <div class="ks-node-head">
+            <strong class="ks-node-title" id="ks-node-title"></strong>
+            <span class="ks-node-pct" id="ks-node-pct"></span>
+          </div>
           <p class="ks-node-summary" id="ks-node-summary" hidden></p>
           <a class="ks-node-action" id="ks-node-action" hidden></a>
+        </div>
+        <div class="ks-loading" id="ks-loading" role="status" hidden>
+          <span class="ks-loading-dot" aria-hidden="true"></span>
+          <span id="ks-loading-text">AI 正在梳理课程知识点…</span>
         </div>
         <div class="ks-error" role="status" hidden></div>
         <div class="ks-tour" id="ks-tour" hidden role="dialog" aria-label="知识星空图操作引导">
@@ -70,6 +79,6 @@
       </div>
     </section>
   </main>
-  <script src="{{ url_for('static', filename='sky.js', v='20261221c') }}"></script>
+  <script src="{{ url_for('static', filename='sky.js', v='20261224') }}"></script>
 </body>
 </html>

@@ -258,6 +258,11 @@ function bindReader() {
       window.dispatchEvent(new CustomEvent("learning:pdf-capture", { detail: { page, imageDataUrl, mode: "region", anchorRect, regionRect } }));
     }
   });
+  el.container.addEventListener("pointercancel", () => {
+    if (!dragState) return;
+    dragState = null;
+    setRegionMode(false);
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && regionMode) setRegionMode(false);
   });
