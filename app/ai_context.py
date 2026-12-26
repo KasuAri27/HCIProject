@@ -33,13 +33,43 @@ def _block_text(block: dict) -> str:
     return (block.get("markdown") or "").strip()
 
 
+_STOP_PHRASES = (
+    "什么叫做", "什么是", "什么叫", "为什么", "怎么样", "怎么做", "怎么", "如何",
+    "请问", "请帮我", "帮我", "简短", "简要", "详细", "解释一下", "介绍一下", "解释", "说明",
+    "一下", "这个", "那个", "这里", "那里", "以及", "关于", "是否", "可以", "应该", "有什么",
+)
+
+
 def _keywords(text: str) -> list[str]:
+    """提取中英文检索词；对无标点中文长句补充短词切分以提升长文档召回。"""
     tokens = re.findall(r"[\u4e00-\u9fff]{2,}|[A-Za-z_][A-Za-z0-9_]{2,}", text or "")
+    candidates: list[str] = []
+    for token in tokens:
+        if re.fullmatch(r"[\u4e00-\u9fff]+", token):
+            cleaned = token
+            for stop in _STOP_PHRASES:
+                cleaned = cleaned.replace(stop, " ")
+            parts = [p for p in cleaned.split() if len(p) >= 2]
+            if not parts:
+                parts = [token]
+            for part in parts:
+                if len(part) <= 6:
+                    candidates.append(part)
+                if len(part) >= 4:
+                    # 补充 3 字与 2 字滑窗短词，避免无标点中文长句整串匹配失败
+                    for size in (3, 2):
+                        for i in range(0, len(part) - size + 1):
+                            candidates.append(part[i : i + size])
+        else:
+            candidates.append(token)
     seen: list[str] = []
-    for token in sorted(tokens, key=len, reverse=True):
-        if token.lower() not in {t.lower() for t in seen}:
+    seen_lower: set[str] = set()
+    for token in sorted(candidates, key=len, reverse=True):
+        key = token.lower()
+        if key not in seen_lower:
             seen.append(token)
-        if len(seen) >= 8:
+            seen_lower.add(key)
+        if len(seen) >= 12:
             break
     return seen
 

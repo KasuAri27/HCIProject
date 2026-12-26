@@ -8,7 +8,13 @@
         <label for="function-expression">函数表达式</label>
         <div class="function-tool-input">
           <span aria-hidden="true">y =</span>
-          <input id="function-expression" type="text" placeholder="sin(x) + x²" maxlength="160" autocomplete="off" spellcheck="false">
+          <input id="function-expression" type="text" placeholder="例如：sin(x) + x^2、2x + 1、ln(x)" maxlength="160" autocomplete="off" spellcheck="false">
+          <button type="submit" class="btn btn-primary btn-small" id="function-save">添加函数</button>
+        </div>
+        <p id="function-editor-error" class="function-tool-error" role="alert" hidden></p>
+        <div class="function-tool-actions">
+          <button type="button" class="btn btn-quiet btn-small" id="function-new" hidden>新建函数</button>
+          <button type="button" class="btn btn-quiet btn-small" id="function-clear-all" hidden>清空全部</button>
         </div>
         <div id="function-keypad" class="function-tool-keypad" role="group" aria-label="数学符号">
           <button type="button" data-insert="x">x</button>
@@ -44,11 +50,6 @@
           <button type="button" data-insert=".">.</button>
           <button type="button" data-insert="+">+</button>
         </div>
-        <p id="function-editor-error" class="function-tool-error" role="alert" hidden></p>
-        <div class="function-tool-actions">
-          <button type="submit" class="btn btn-primary" id="function-save">添加函数</button>
-          <button type="button" class="btn btn-quiet" id="function-new" hidden>新建函数</button>
-        </div>
       </form>
       <ul id="function-list" class="function-tool-series" aria-label="函数列表"></ul>
     </div>
@@ -71,9 +72,12 @@
               <input id="function-y-max" aria-label="y 最大值" value="5" maxlength="32">
             </fieldset>
             <button type="submit" class="btn btn-small">更新坐标</button>
+            <button type="button" class="btn btn-small btn-quiet" id="function-fit-view" title="自动调整纵轴以显示曲线">自动适应</button>
+            <button type="button" class="btn btn-small btn-quiet" id="function-reset-view" title="恢复默认坐标范围">重置视角</button>
           </form>
         </header>
         <p id="function-range-error" class="function-tool-error" role="alert" hidden></p>
+        <p id="function-plot-notice" class="function-tool-notice" role="status" hidden></p>
         <svg id="function-plot" role="img" aria-label="函数坐标图"></svg>
       </div>
 

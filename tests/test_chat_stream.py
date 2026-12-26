@@ -82,6 +82,24 @@ class ChatAndAskStreamTests(BaseTest):
         self.assertIn("特征值", done[0]["answer"])
         self.assertEqual(done[0]["sources"][0]["document_id"], self.doc_id)
 
+    def test_chat_stream_with_page_param_uses_document_content_blocks(self):
+        """回归测试：传入 PDF 页码参数时不应因调用不存在的 store.list_blocks 崩溃。"""
+        def fake_stream(*_args, **_kwargs):
+            yield f"本页介绍了特征值 [cite:{self.block_id}]。"
+
+        with patch("app.llm.chat_stream", side_effect=fake_stream):
+            response = self.client.post(
+                "/api/chat",
+                json={"doc_id": self.doc_id, "question": "讲讲这一页", "page": 1, "stream": True},
+                buffered=False,
+            )
+            events = _parse_sse(response.get_data(as_text=True))
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse([e for e in events if e.get("error")])
+        done = [e for e in events if e.get("done")]
+        self.assertEqual(len(done), 1)
+        self.assertIn("特征值", done[0]["reply"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,8 +14,13 @@
   const labels = $(".ks-labels");
   const progressLabel = $(".ks-progress");
   const nodePanel = $("#ks-node-panel");
+  const nodeTitleEl = $("#ks-node-title");
+  const nodePctEl = $("#ks-node-pct");
   const nodeSummary = $("#ks-node-summary");
   const nodeAction = $(".ks-node-action");
+  const resetViewBtn = $("#ks-reset-view");
+  const loadingEl = $("#ks-loading");
+  const loadingTextEl = $("#ks-loading-text");
   const aiGenBtn = $("#ks-ai-generate");
   const tourReplayBtn = $("#ks-tour-replay");
   const tourEl = $("#ks-tour");
@@ -119,23 +124,39 @@
   ] }];
   function mapApiCourses(payload) {
     if (!Array.isArray(payload?.courses) || !payload.courses.length) return sampleCourses;
-    return payload.courses.map(course => ({
-      id: course.id || "",
-      name: course.name,
-      source: "library",
-      mode: course.mode || "auto",
-      stale: Boolean(course.stale),
-      concepts: course.nodes.map(node => [
-        node.name, null, null, node.prereqs || [], node.progress || 0, Boolean(node.mastered),
-      ]),
-      meta: course.nodes.map(node => ({
-        docId: node.doc_id || "",
-        docTitle: node.doc_title || "",
-        blockId: node.block_id || "",
-        kind: node.kind || "chapter",
-        summary: node.summary || "",
-      })),
-    }));
+    return payload.courses.map(course => {
+      const rawNodes = Array.isArray(course.nodes) ? course.nodes : [];
+      // 去掉后端用于占位的 0 号「课程/全部资料」虚拟圆球，让三维球体里只呈现真实的知识点与章节节点。
+      const stripCourseHub = rawNodes.length > 1 && rawNodes[0]?.kind === "course";
+      const keptNodes = stripCourseHub ? rawNodes.slice(1) : rawNodes;
+      const remapPrereqs = (prereqs) => {
+        if (!Array.isArray(prereqs)) return [];
+        const out = [];
+        for (const p of prereqs) {
+          if (typeof p !== "number") continue;
+          const mapped = stripCourseHub ? p - 1 : p;
+          if (mapped >= 0 && mapped < keptNodes.length && !out.includes(mapped)) out.push(mapped);
+        }
+        return out;
+      };
+      return {
+        id: course.id || "",
+        name: course.name,
+        source: "library",
+        mode: course.mode || "auto",
+        stale: Boolean(course.stale),
+        concepts: keptNodes.map(node => [
+          node.name, null, null, remapPrereqs(node.prereqs), node.progress || 0, Boolean(node.mastered),
+        ]),
+        meta: keptNodes.map(node => ({
+          docId: node.doc_id || "",
+          docTitle: node.doc_title || "",
+          blockId: node.block_id || "",
+          kind: node.kind || "chapter",
+          summary: node.summary || "",
+        })),
+      };
+    });
   }
   // 优先从 /api/sky 读取真实课程与章节图谱；空库或接口异常时平滑回退到内置样例。
   let courses = sampleCourses;
@@ -151,10 +172,11 @@
   let currentCourseIndex = 0;
   // 当前课程的数据；切换课程时由 loadCourse 重新赋值
   let concepts = [], nodeMeta = [], edges = [], adjacency = [], reachable = new Set(), positions = [];
-  const displayName = id => concepts[id][4] > 0 || reachable.has(id) ? concepts[id][0] : "???";
-  const isLocked = id => displayName(id) === "???";
+  // 全部知识点始终展示真实名称与简介，用球体水位与光晕区分学习进度，不再用 ??? 锁死未学节点。
+  const displayName = id => concepts[id]?.[0] || "";
+  const isLocked = () => false;
   const stateOf = id => concepts[id][5] ? "mastered" : concepts[id][4] === 100 ? "done"
-    : concepts[id][4] > 0 ? "learning" : isLocked(id) ? "locked" : "ready";
+    : concepts[id][4] > 0 ? "learning" : "ready";
   // 内发光：学习中只有一点冷光，学完偏冷白，已掌握是强烈的琥珀色（>1 的部分会被泛光放大）
   const GLOW = {
     learning: { color: "#2fc4d8", strength: 0.3 },
@@ -804,8 +826,18 @@
         }`,
     });
   }
-  // 按答辩稳定性要求暂不渲染节点动态连接线，保留数据结构与交互逻辑。
-  const activeLines = { visible: false, material: { uniforms: { uFlow: { value: 0 } } } };
+  // 使用稳定的基础线段渲染前置知识依赖边：高亮与当前焦点/悬停节点直接相连的边，其余弱化呈星轨感。
+  const edgeGeometry = new THREE.BufferGeometry();
+  const edgeMaterial = new THREE.LineBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.58,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const activeLines = new THREE.LineSegments(edgeGeometry, edgeMaterial);
+  activeLines.renderOrder = 1;
+  scene.add(activeLines);
 
   // 黄铜刻度环：三道倾斜的环 + 每 5° 一格、每 30° 一长格的刻度
   const brassRing = lineMaterial("#d8b87a", 0.2, 0);
@@ -877,14 +909,18 @@
 
   /* ---------- 状态 ---------- */
   let selected = centerId;
+  let hoveredId = -1;
   let focusId = null;              // null：全景；否则以该节点为中心的聚焦视图
   let yaw = HOME_YAW, pitch = HOME_PITCH;
+  let zoomFactor = 1.0;            // 滚轮缩放倍率（0.65 ~ 1.85）
   let fitRadius = 1.5;             // 镜头取景要容纳的半径（聚焦时缩小，即推近）
   let goal = null;                 // 相机缓动的目标朝向
   let width = 0, height = 0;
   let frame = 0, lastNow = 0, introAt = null;
   let stirredAt = -Infinity, impulse = 0;
   let drag = null, hovering = false, visible = true, labelsDirty = true, introDone = false;
+  let aiGenerating = false;
+  const autoTriedCourses = new Set();
   // 每个节点的「当前值」向「目标值」缓动：位置、半径、淡入程度
   let current = [], goalPos = [];
   let radius = new Float32Array(0), radiusGoal = new Float32Array(0);
@@ -892,46 +928,86 @@
   const screen = new THREE.Vector3();
   const animating = () => !reducedMotion.matches && visible && !document.hidden;
 
-  const FADE_BY_HOP = [1, 1, 0.3, 0.1];
+  const FADE_BY_HOP = [1, 1, 0.34, 0.14];
   function overviewRadius(id) {
-    if (id === centerId) return 0.26;
-    return concepts[id][4] > 0 ? 0.1 : 0.062;
+    if (id === centerId) return concepts[id][4] > 0 ? 0.15 : 0.13;
+    return concepts[id][4] > 0 ? 0.105 : 0.08;
   }
   function focusRadius(id, hop) {
-    if (hop === 0) return 0.27;
+    if (hop === 0) return 0.22;
     const learned = concepts[id][4] > 0;
-    return hop === 1 ? (learned ? 0.15 : 0.105) : (learned ? 0.08 : 0.058);
+    return hop === 1 ? (learned ? 0.14 : 0.11) : (learned ? 0.08 : 0.062);
   }
 
   function updateEdges() {
-    /* 节点连接线已关闭渲染，避免动态连线伪影影响演示。 */
+    if (!edges.length || !current.length) {
+      activeLines.visible = false;
+      return;
+    }
+    const posArr = new Float32Array(edges.length * 6);
+    const colArr = new Float32Array(edges.length * 6);
+    const highlightNode = hoveredId >= 0 ? hoveredId : (focusId !== null ? selected : -1);
+    for (let i = 0; i < edges.length; i++) {
+      const [from, to] = edges[i];
+      const a = current[from];
+      const b = current[to];
+      if (!a || !b) continue;
+      const base = i * 6;
+      posArr[base] = a.x; posArr[base + 1] = a.y; posArr[base + 2] = a.z;
+      posArr[base + 3] = b.x; posArr[base + 4] = b.y; posArr[base + 5] = b.z;
+      const isHot = highlightNode >= 0 && (from === highlightNode || to === highlightNode);
+      const r = isHot ? 0.94 : 0.38;
+      const g = isHot ? 0.80 : 0.72;
+      const bl = isHot ? 0.52 : 0.78;
+      const dim = isHot ? 1.0 : (focusId !== null ? 0.22 : 0.46);
+      colArr[base] = r * dim; colArr[base + 1] = g * dim; colArr[base + 2] = bl * dim;
+      colArr[base + 3] = r * dim; colArr[base + 4] = g * dim; colArr[base + 5] = bl * dim;
+    }
+    edgeGeometry.setAttribute("position", new THREE.BufferAttribute(posArr, 3));
+    edgeGeometry.setAttribute("color", new THREE.BufferAttribute(colArr, 3));
+    edgeGeometry.computeBoundingSphere();
+    activeLines.visible = true;
   }
 
   function projectLabels() {
     const occupied = [];
-    // 只给焦点和直接相连的节点标名字；全景模式下焦点是中心枢纽
-    const order = new Set([selected, ...adjacency[selected]]);
-    for (const record of records) record.marker.hidden = true;
+    // 全景态优先显示焦点、悬停节点、邻居，再尽量展示所有前向节点名称，避免满屏无名球体。
+    const order = new Set();
+    if (hoveredId >= 0 && hoveredId < records.length) order.add(hoveredId);
+    if (selected >= 0 && selected < records.length) order.add(selected);
+    for (const nbr of (adjacency[selected] || [])) order.add(nbr);
+    if (focusId === null) {
+      for (let i = 0; i < records.length; i++) order.add(i);
+    }
+    for (const record of records) {
+      record.marker.hidden = true;
+      record.marker.dataset.hovered = "false";
+    }
     for (const id of order) {
       const record = records[id];
+      if (!record || !current[id]) continue;
       const featured = id === selected;
-      if (!featured && (displayName(id) === "???" ||
-        (focusId === null && camera.position.dot(current[id]) < 0))) continue;
+      const isHovered = id === hoveredId;
+      record.marker.dataset.hovered = String(isHovered);
+      if (!featured && !isHovered && focusId === null && camera.position.dot(current[id]) < -0.25) continue;
       screen.copy(current[id]).project(camera);
       if (Math.abs(screen.x) > 0.95 || Math.abs(screen.y) > 0.91) continue;
-      pointer.set(screen.x, screen.y);
-      raycaster.setFromCamera(pointer, camera);
-      // 被别的节点挡住的标签不显示
-      if (raycaster.intersectObjects(pickTargets, false)[0]?.object !== record.glass) continue;
+      if (!featured && !isHovered) {
+        pointer.set(screen.x, screen.y);
+        raycaster.setFromCamera(pointer, camera);
+        // 仅在被明显遮挡时跳过
+        const hit = raycaster.intersectObjects(pickTargets, false)[0];
+        if (hit && hit.object !== record.glass) continue;
+      }
       const depth = -current[id].clone().applyMatrix4(camera.matrixWorldInverse).z;
+      if (depth <= 0.1) continue;
       const pixels = record.group.scale.x * height / (2 * depth * Math.tan(camera.fov * rad / 2));
       const x = (screen.x + 1) * width / 2;
       const y = (1 - screen.y) * height / 2;
       const half = displayName(id).length * 6.5 + 6;
-      // 选中节点的名字被样式推到刻度圈外（见 .ks-marker[data-selected]），这里的位置要和样式一致
       const labelY = featured ? y + pixels * 1.8 + 6 : y + pixels + 8;
-      if (x < half || x + half > width || labelY > height - 18 ||
-        occupied.some(box => Math.abs(box.x - x) < box.half + half && Math.abs(box.y - labelY) < 17)) continue;
+      if (!isHovered && (x < half || x + half > width || labelY > height - 18 ||
+        occupied.some(box => Math.abs(box.x - x) < box.half + half && Math.abs(box.y - labelY) < 18))) continue;
       occupied.push({ x, y: labelY, half });
       record.marker.style.left = `${x}px`;
       record.marker.style.top = `${y}px`;
@@ -975,8 +1051,9 @@
     }
     const v = camera.fov * rad / 2;
     const fit = Math.min(v, Math.atan(Math.tan(v) * camera.aspect));
-    // 聚焦时镜头推近，让这一圈邻居占满画面
-    fitRadius += ((focusId === null ? 1.5 : 1.22) - fitRadius) * ease;
+    // 聚焦时镜头推近，同时叠加用户滚轮缩放倍率
+    const targetFit = (focusId === null ? 1.52 : 1.22) * zoomFactor;
+    fitRadius += (targetFit - fitRadius) * ease;
     const distance = fitRadius / Math.sin(fit);
     camera.position.set(
       distance * Math.cos(pitch) * Math.sin(yaw),
@@ -1001,7 +1078,7 @@
     }
     shared.uTime.value = now / 1000;
     shared.uCamDist.value = distance;
-    activeLines.material.uniforms.uFlow.value = still ? 0 : 1;
+    edgeMaterial.opacity = 0.58 * shared.uReveal.value;
     // 圆片半径取球体轮廓在原点平面上的投影半径，使亮环正好贴住透视后的球缘
     atmosphere.scale.setScalar(ATMOSPHERE_RADIUS / Math.sqrt(1 - (ATMOSPHERE_RADIUS / distance) ** 2));
     atmosphere.quaternion.copy(camera.quaternion);
@@ -1076,27 +1153,34 @@
       goal = null;
     }
     records.forEach((record, i) => { record.marker.dataset.selected = String(i === selected); });
-    progressLabel.textContent = `${displayName(selected)}，学习进度 ${concepts[selected][4]}%${concepts[selected][5] ? "，已掌握" : ""}`;
-    if (nodeAction) {
+    if (resetViewBtn) resetViewBtn.hidden = focusId === null && Math.abs(zoomFactor - 1.0) < 0.05;
+    const nodeName = displayName(selected);
+    const pct = concepts[selected]?.[4] ?? 0;
+    const mastered = Boolean(concepts[selected]?.[5]);
+    progressLabel.textContent = `${nodeName}，学习进度 ${pct}%${mastered ? "，已掌握" : ""}`;
+    if (nodePanel) {
       const meta = nodeMeta[selected];
-      const hasAction = Boolean(meta && meta.docId && !isLocked(selected));
-      const hasSummary = Boolean(meta && meta.summary && !isLocked(selected));
-      if (hasSummary && nodeSummary) {
-        nodeSummary.textContent = meta.summary;
-        nodeSummary.hidden = false;
-      } else if (nodeSummary) {
-        nodeSummary.hidden = true;
+      if (nodeTitleEl) nodeTitleEl.textContent = nodeName;
+      if (nodePctEl) nodePctEl.textContent = mastered ? "已掌握" : `${pct}%`;
+      const hasAction = Boolean(meta && meta.docId);
+      const hasSummary = Boolean(meta && meta.summary);
+      if (nodeSummary) {
+        nodeSummary.textContent = hasSummary ? meta.summary : "";
+        nodeSummary.hidden = !hasSummary;
       }
-      if (hasAction) {
-        const params = new URLSearchParams({ doc: meta.docId });
-        if (meta.blockId) params.set("block", meta.blockId);
-        nodeAction.href = `/?${params.toString()}`;
-        nodeAction.textContent = `前往学习 · ${meta.docTitle || displayName(selected)}`;
-        nodeAction.hidden = false;
-      } else {
-        nodeAction.hidden = true;
+      if (nodeAction) {
+        if (hasAction) {
+          const params = new URLSearchParams({ doc: meta.docId });
+          if (meta.blockId) params.set("block", meta.blockId);
+          nodeAction.href = `/?${params.toString()}`;
+          nodeAction.textContent = `前往学习 · ${meta.docTitle || nodeName}`;
+          nodeAction.hidden = false;
+        } else {
+          nodeAction.hidden = true;
+        }
       }
-      if (nodePanel) nodePanel.hidden = !(hasAction || hasSummary);
+      // 只要选中节点有真实知识点简介或原文跳转就展示卡片
+      nodePanel.hidden = !(hasAction || hasSummary || focusId !== null);
     }
     updateEdges();
     labelsDirty = true;
@@ -1154,7 +1238,7 @@
       nameSpan.textContent = course.name;
       const metaSpan = document.createElement("span");
       metaSpan.className = "ks-dropdown-opt-meta";
-      const count = Math.max(0, (course.concepts?.length || 1) - 1);
+      const count = course.concepts?.length || 0;
       const tag = course.source !== "library" ? "示例" : course.mode === "ai" ? "AI" : "章节";
       metaSpan.textContent = `${tag} · ${count}点`;
       btn.append(nameSpan, metaSpan);
@@ -1174,11 +1258,17 @@
     for (const { group, marker } of records) {
       scene.remove(group);
       marker.remove();
-      group.traverse(object => object.material?.dispose());
+      group.traverse(object => {
+        // 仅释放每节点独占的星尘 Points 几何体，避免误释放共享球体几何
+        if (object.isPoints) object.geometry?.dispose();
+        object.material?.dispose();
+      });
     }
+    hoveredId = -1;
+    zoomFactor = 1.0;
     ({ concepts } = courses[currentCourseIndex]);
     nodeMeta = courses[currentCourseIndex].meta || [];
-    // 边的方向是「前置 → 后续」，流光沿这个方向移动
+    // 边的方向是「前置 → 后续」
     edges = concepts.flatMap((node, to) => node[3].map(from => [from, to]));
     adjacency = concepts.map(() => new Set());
     reachable = new Set();
@@ -1207,6 +1297,19 @@
     picker.value = String(index);
     focusOn(null);
     goal = null;
+
+    // 真实课程首次进入且尚未生成 AI 知识图谱时自动触发抽取，无需用户手动点按钮
+    const activeCourse = courses[currentCourseIndex];
+    if (
+      activeCourse &&
+      activeCourse.source === "library" &&
+      activeCourse.mode !== "ai" &&
+      !aiGenerating &&
+      !autoTriedCourses.has(activeCourse.id)
+    ) {
+      autoTriedCourses.add(activeCourse.id);
+      triggerAiGenerate(activeCourse, { auto: true });
+    }
   }
 
   /* ---------- 交互 ---------- */
@@ -1234,29 +1337,56 @@
     if (event.key === "Escape" && courseMenu && !courseMenu.hidden) closeCourseMenu();
   });
 
-  aiGenBtn?.addEventListener("click", async () => {
-    const course = courses[currentCourseIndex];
-    if (!course || course.source !== "library") return;
-    aiGenBtn.disabled = true;
-    aiGenBtn.textContent = "AI 抽取中…";
+  async function triggerAiGenerate(course, { auto = false } = {}) {
+    if (!course || course.source !== "library" || aiGenerating) return;
+    aiGenerating = true;
+    const courseId = course.id || "";
+    if (aiGenBtn) {
+      aiGenBtn.disabled = true;
+      aiGenBtn.textContent = "AI 抽取中…";
+    }
+    if (courseTrigger) courseTrigger.disabled = true;
+    closeCourseMenu();
+    if (loadingEl) {
+      if (loadingTextEl) loadingTextEl.textContent = `AI 正在为「${course.name}」梳理知识点…`;
+      loadingEl.hidden = false;
+    }
     error.hidden = true;
     try {
       const res = await fetch("/api/sky/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ course_id: course.id || "" }),
+        body: JSON.stringify({ course_id: courseId }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "AI 生成图谱失败");
       courses = mapApiCourses(data);
-      const nextIdx = Math.max(0, courses.findIndex((c) => c.id === course.id));
+      const nextIdx = Math.max(0, courses.findIndex((c) => c.id === courseId));
+      aiGenerating = false;
+      if (loadingEl) loadingEl.hidden = true;
+      if (courseTrigger) courseTrigger.disabled = false;
       loadCourse(nextIdx);
     } catch (cause) {
-      error.textContent = cause.message || "AI 生成图谱失败";
-      error.hidden = false;
-      setTimeout(() => { error.hidden = true; }, 4500);
+      aiGenerating = false;
+      if (loadingEl) loadingEl.hidden = true;
+      if (courseTrigger) courseTrigger.disabled = false;
       updateAiButtonState();
+      // 自动抽取遇未配置 Key 等情况时给出温和提示，不阻断当前章节星空浏览
+      error.textContent = auto
+        ? `${cause.message || "AI 自动生成未完成"}（当前已展示章节结构，可随时重试）`
+        : (cause.message || "AI 生成图谱失败");
+      error.hidden = false;
+      setTimeout(() => { error.hidden = true; }, 5000);
     }
+  }
+
+  aiGenBtn?.addEventListener("click", () => {
+    triggerAiGenerate(courses[currentCourseIndex], { auto: false });
+  });
+  resetViewBtn?.addEventListener("click", () => {
+    zoomFactor = 1.0;
+    focusOn(null);
+    stir(0.2);
   });
 
   // 聚光灯新手引导：依次高亮核心控件，支持随时跳过或重看。
@@ -1362,8 +1492,16 @@
   canvas.addEventListener("pointermove", event => {
     if (!event.isPrimary) return;
     if (!drag) {
-      // 悬停在节点上时提示可点选
-      canvas.style.cursor = pick(event) ? "pointer" : "";
+      // 悬停在节点上时高亮名称与相关连线
+      const hit = pick(event);
+      const nextHover = hit ? hit.object.userData.id : -1;
+      canvas.style.cursor = hit ? "pointer" : "";
+      if (nextHover !== hoveredId) {
+        hoveredId = nextHover;
+        updateEdges();
+        labelsDirty = true;
+        wake();
+      }
       return;
     }
     yaw = drag.yaw - (event.clientX - drag.x) * 0.009;
@@ -1372,6 +1510,14 @@
     stir((event.clientX - drag.lastX) * 0.03);
     drag.lastX = event.clientX;
   });
+  canvas.addEventListener("wheel", event => {
+    event.preventDefault();
+    const factor = event.deltaY > 0 ? 1.09 : 0.92;
+    zoomFactor = THREE.MathUtils.clamp(zoomFactor * factor, 0.65, 1.85);
+    if (resetViewBtn) resetViewBtn.hidden = focusId === null && Math.abs(zoomFactor - 1.0) < 0.05;
+    labelsDirty = true;
+    wake();
+  }, { passive: false });
   canvas.addEventListener("pointerup", event => {
     if (!drag || !event.isPrimary) return;
     const distance = Math.hypot(event.clientX - drag.x, event.clientY - drag.y);
@@ -1388,7 +1534,15 @@
   });
   canvas.addEventListener("lostpointercapture", () => { drag = null; });
   canvas.addEventListener("pointerenter", () => { hovering = true; });
-  canvas.addEventListener("pointerleave", () => { hovering = false; wake(); });
+  canvas.addEventListener("pointerleave", () => {
+    hovering = false;
+    if (hoveredId !== -1) {
+      hoveredId = -1;
+      updateEdges();
+      labelsDirty = true;
+    }
+    wake();
+  });
   function resize() {
     width = stage.clientWidth;
     height = stage.clientHeight;

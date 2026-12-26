@@ -10,6 +10,7 @@
   const deckEl = document.getElementById("vocab-deck");
   const modeBtn = document.getElementById("vocab-mode-btn");
   const filterBtns = document.querySelectorAll("[data-vocab-filter]");
+  const navToolLinks = document.querySelectorAll("[data-nav-tool]");
 
   let allItems = [];
   let filter = "all";
@@ -18,12 +19,18 @@
   let deckRevealed = false;
   let loadedOnce = false;
 
-  function setStatus(text) {
-    if (statusEl) statusEl.textContent = text || "";
+  function setStatus(text, isError = false) {
+    if (!statusEl) return;
+    statusEl.textContent = text || "";
+    statusEl.classList.toggle("is-error", Boolean(isError));
   }
 
   function speakWord(word) {
-    if (!word || !("speechSynthesis" in window)) return;
+    if (!word) return;
+    if (!("speechSynthesis" in window)) {
+      setStatus("当前浏览器不支持语音朗读", true);
+      return;
+    }
     try {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(word);
@@ -31,7 +38,7 @@
       utter.rate = 0.92;
       window.speechSynthesis.speak(utter);
     } catch (_err) {
-      /* 浏览器不支持语音合成时静默跳过 */
+      setStatus("语音朗读不可用", true);
     }
   }
 
@@ -51,9 +58,11 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "更新失败");
       item.mastered = Boolean(data.item?.mastered);
+      // 卡片模式下状态变更后可能切到下一张新词，重置翻面态防止直接剧透释义
+      deckRevealed = false;
       render();
     } catch (err) {
-      setStatus(err.message || "更新失败");
+      setStatus(err.message || "更新失败", true);
     }
   }
 
@@ -63,9 +72,10 @@
       if (!res.ok) throw new Error("删除失败");
       allItems = allItems.filter((x) => x.id !== item.id);
       if (deckIndex >= filteredItems().length) deckIndex = Math.max(0, filteredItems().length - 1);
+      deckRevealed = false;
       render();
     } catch (err) {
-      setStatus(err.message || "删除失败");
+      setStatus(err.message || "删除失败", true);
     }
   }
 
@@ -134,6 +144,23 @@
         ex.textContent = item.example;
         card.appendChild(ex);
       }
+      if (item.source_doc_id || item.source_quote) {
+        const srcRow = document.createElement("div");
+        srcRow.className = "vocab-source";
+        const quoteSpan = document.createElement("span");
+        quoteSpan.className = "vocab-source-quote";
+        quoteSpan.textContent = item.source_quote ? `来源：${item.source_quote}` : "来自阅读资料";
+        quoteSpan.title = item.source_quote || "";
+        srcRow.appendChild(quoteSpan);
+        if (item.source_doc_id) {
+          const link = document.createElement("a");
+          link.className = "vocab-source-link";
+          link.href = `/?doc=${encodeURIComponent(item.source_doc_id)}`;
+          link.textContent = "查看原文";
+          srcRow.appendChild(link);
+        }
+        card.appendChild(srcRow);
+      }
     }
 
     const nav = document.createElement("div");
@@ -173,7 +200,10 @@
     if (!listEl) return;
     listEl.replaceChildren();
     if (!items.length) {
-      listEl.innerHTML = '<p class="empty">词库还是空的。在工作台划选英文点击「入词库」，或在上方直接输入单词让 AI 拆解。</p>';
+      const emptyMsg = allItems.length
+        ? (filter === "done" ? "还没有标记为「已掌握」的词条。" : "当前筛选下暂无词条。")
+        : "词库还是空的。在工作台划选英文点「入词库」，或在上方输入框添加单词。";
+      listEl.innerHTML = `<p class="empty">${emptyMsg}</p>`;
       return;
     }
     for (const item of items) {
@@ -205,6 +235,23 @@
         ex.className = "vocab-example";
         ex.textContent = item.example;
         card.appendChild(ex);
+      }
+      if (item.source_doc_id || item.source_quote) {
+        const srcRow = document.createElement("div");
+        srcRow.className = "vocab-source";
+        const quoteSpan = document.createElement("span");
+        quoteSpan.className = "vocab-source-quote";
+        quoteSpan.textContent = item.source_quote ? `来源：${item.source_quote}` : "来自阅读资料";
+        quoteSpan.title = item.source_quote || "";
+        srcRow.appendChild(quoteSpan);
+        if (item.source_doc_id) {
+          const link = document.createElement("a");
+          link.className = "vocab-source-link";
+          link.href = `/?doc=${encodeURIComponent(item.source_doc_id)}`;
+          link.textContent = "查看原文";
+          srcRow.appendChild(link);
+        }
+        card.appendChild(srcRow);
       }
 
       const actions = document.createElement("div");
@@ -245,24 +292,63 @@
       loadedOnce = true;
       render();
     } catch (err) {
-      setStatus(err.message || "读取词库失败");
+      setStatus(err.message || "读取词库失败", true);
     }
   }
 
-  function switchTool(name) {
+  function switchTool(name, { syncUrl = true } = {}) {
     const isVocab = name === "vocab";
     tabs.forEach((btn) => {
       const active = btn.dataset.toolTab === name;
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-selected", String(active));
     });
+    navToolLinks.forEach((link) => {
+      if (link.dataset.navTool === name) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
     if (fnSection) fnSection.hidden = isVocab;
     if (vocabSection) vocabSection.hidden = !isVocab;
+    if (syncUrl && window.history?.replaceState) {
+      const url = new URL(window.location.href);
+      if (isVocab) url.searchParams.set("tab", "vocab");
+      else url.searchParams.delete("tab");
+      window.history.replaceState(null, "", url.toString());
+    }
     if (isVocab && !loadedOnce) loadVocab();
   }
 
   tabs.forEach((btn) => {
     btn.addEventListener("click", () => switchTool(btn.dataset.toolTab));
+  });
+  navToolLinks.forEach((link) => {
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      switchTool(link.dataset.navTool || "function");
+    });
+  });
+
+  // 卡片背诵快捷键：空格翻面、左右方向键切词
+  document.addEventListener("keydown", (event) => {
+    if (!deckMode || vocabSection?.hidden) return;
+    if (event.target && ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName)) return;
+    const items = filteredItems();
+    if (!items.length) return;
+    if (event.code === "Space") {
+      event.preventDefault();
+      deckRevealed = !deckRevealed;
+      render();
+    } else if (event.key === "ArrowLeft" && deckIndex > 0) {
+      event.preventDefault();
+      deckIndex -= 1;
+      deckRevealed = false;
+      render();
+    } else if (event.key === "ArrowRight" && deckIndex < items.length - 1) {
+      event.preventDefault();
+      deckIndex += 1;
+      deckRevealed = false;
+      render();
+    }
   });
 
   filterBtns.forEach((btn) => {
@@ -286,9 +372,16 @@
   addForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const text = (inputEl?.value || "").trim();
-    if (!text) return;
-    if (extractBtn) extractBtn.disabled = true;
-    setStatus("AI 正在拆解词根、词性与读音…");
+    if (!text) {
+      setStatus("请先输入英文单词、短语或例句", true);
+      inputEl?.focus();
+      return;
+    }
+    if (extractBtn) {
+      extractBtn.disabled = true;
+      extractBtn.textContent = "解析中…";
+    }
+    setStatus("AI 正在拆解词根、音标、词性与释义…");
     try {
       const res = await fetch("/api/vocab/extract", {
         method: "POST",
@@ -301,15 +394,18 @@
       if (inputEl) inputEl.value = "";
       render();
       const addedCount = Array.isArray(data.added) ? data.added.length : 0;
-      setStatus(`已新增/更新 ${addedCount} 个词条 · 共 ${allItems.length} 词`);
+      setStatus(`已添加 ${addedCount} 个词条 · 共 ${allItems.length} 词`);
     } catch (err) {
-      setStatus(err.message || "AI 拆词失败");
+      setStatus(err.message || "AI 拆词失败", true);
     } finally {
-      if (extractBtn) extractBtn.disabled = false;
+      if (extractBtn) {
+        extractBtn.disabled = false;
+        extractBtn.textContent = "+ 添加单词";
+      }
     }
   });
 
   if (new URLSearchParams(window.location.search).get("tab") === "vocab") {
-    switchTool("vocab");
+    switchTool("vocab", { syncUrl: false });
   }
 })();

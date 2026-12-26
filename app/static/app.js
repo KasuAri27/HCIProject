@@ -44,7 +44,7 @@ let railLeftPinned = false;
 let pdfShellPromise = null;
 
 function getPdfShell() {
-  if (!pdfShellPromise) pdfShellPromise = import("./pdf-viewer.js?v=6.4.299-6");
+  if (!pdfShellPromise) pdfShellPromise = import("./pdf-viewer.js?v=20261224");
   return pdfShellPromise;
 }
 
@@ -781,6 +781,14 @@ async function runFullTextSearch() {
     searchPanel.hidden = true;
     return;
   }
+  // 搜索结果区在左栏内：若左栏当前折叠或处于 <=1200px 抽屉态，自动展开以免搜索无反馈
+  if (document.body.classList.contains("library-closed")) {
+    document.body.classList.remove("library-closed");
+    syncScrim();
+  } else if ((isNarrow() || window.innerWidth <= 1200) && !document.body.classList.contains("rail-left-open")) {
+    document.body.classList.add("rail-left-open");
+    syncScrim();
+  }
   const seq = ++searchSeq;
   searchPanel.hidden = false;
   searchResults.innerHTML = '<p class="empty">检索中…</p>';
@@ -1137,12 +1145,14 @@ function stopJobPolling() {
   jobsTimer = null;
 }
 
+let jobsFailCount = 0;
+
 async function pollJobs() {
   if (jobsPolling) return;
   jobsPolling = true;
   try {
     const payload = await api("/api/library");
-    const wasReadyDoc = currentDocId();
+    jobsFailCount = 0;
     applyLibrary(payload);
     renderLibrary();
     renderJobStrip();
@@ -1152,7 +1162,8 @@ async function pollJobs() {
       await maybeReloadCurrentDoc();
     }
   } catch (e) {
-    stopJobPolling();
+    jobsFailCount += 1;
+    if (jobsFailCount >= 3) stopJobPolling();
   } finally {
     jobsPolling = false;
   }
@@ -1160,7 +1171,7 @@ async function pollJobs() {
 
 async function retryImportJob(jobId) {
   if (!jobId) {
-    showToast("找不到解析任务，请点「刷新资料」重新扫描");
+    showToast("找不到解析任务，请重新导入或在设置中重新扫描资料库");
     return;
   }
   try {
@@ -1338,7 +1349,10 @@ async function loadPage() {
     selectedDocId = validRequestedDoc || (session.selected_document ? session.selected_document.id : "");
     if (selectedDocId) {
       currentDoc = documents.find((d) => d.id === selectedDocId) || session.selected_document;
-      await loadDocument(selectedDocId, { markOpen: Boolean(validRequestedDoc) });
+      await loadDocument(selectedDocId, {
+        markOpen: Boolean(validRequestedDoc),
+        skipPositionRestore: Boolean(validRequestedDoc && requestedBlock),
+      });
       if (validRequestedDoc && requestedBlock) {
         await focusBlock(requestedBlock, validRequestedDoc);
       }
@@ -1359,6 +1373,13 @@ async function loadDocument(docId, options = {}) {
   }
   if (notesDirty) await saveNotesNow();
   await savePositionNow();
+  // 切换文档时主动中止旧流并清理输入框与引用草稿，防止跨文档串话或锁死
+  if (activeStreamController) {
+    activeStreamController.abort();
+    activeStreamController = null;
+  }
+  chatInput.value = "";
+  clearComposerQuote();
 
   const token = ++docToken;
   closeBubble(true);
@@ -1376,7 +1397,22 @@ async function loadDocument(docId, options = {}) {
     currentContent = data;
     currentVersionId = data.version && data.version.id ? data.version.id : "";
     currentBlocks = data.blocks || [];
-    renderDocView(data);
+    // 将当前文档块的页码/位置元数据登记到 citeDocs，保证历史与实时 [cite:...] 均能显示具体页码
+    const docTitle = (currentDoc && currentDoc.title) || "";
+    for (const blk of currentBlocks) {
+      if (!blk || !blk.id) continue;
+      const loc = blk.locator || blk.source_locator || {};
+      const pageNum = loc.page || loc.slide;
+      const locLabel = pageNum ? `第 ${pageNum} 页` : (loc.label || "");
+      citeDocs[blk.id] = {
+        block_id: blk.id,
+        doc_id: docId,
+        title: docTitle,
+        locator: locLabel,
+      };
+    }
+    await renderDocView(data, options);
+    if (token !== docToken) return;
     await loadNotes(docId);
     if (token !== docToken) return;
     await loadChat(docId);
@@ -1395,11 +1431,13 @@ async function loadDocument(docId, options = {}) {
   }
 }
 
-function renderDocView(data) {
+async function renderDocView(data, options = {}) {
   const course = (libraryState.courses || []).find((item) => item.id === activeCourseId && item.document_ids.includes(data.document?.id))
     || (libraryState.courses || []).find((item) => item.document_ids.includes(data.document?.id));
   activeCourseId = course?.id || "";
   topbarCrumb.hidden = false;
+  const crumbSep = $("topbar-crumb-sep");
+  if (crumbSep) crumbSep.hidden = false;
   topbarCrumb.textContent = (data.document && (data.document.source_name || data.document.title)) || "";
   const versions = data.versions || [];
   if (docVersionNote) {
@@ -1446,7 +1484,19 @@ function renderDocView(data) {
     pdfView.hidden = false;
     docScroll.classList.add("is-pdf");
     docBody.innerHTML = "";
-    showPdfShell(currentPdfUrl);
+    suppressPositionSave = true;
+    await showPdfShell(currentPdfUrl);
+    if (!options.skipPositionRestore && data.position && data.position.block_id) {
+      const savedBlock = currentBlocks.find((item) => item.id === data.position.block_id);
+      const savedPage = Number(savedBlock?.locator?.page || savedBlock?.locator?.slide || 0);
+      if (savedPage > 1) {
+        try {
+          const shell = await getPdfShell();
+          shell.goToPage(savedPage);
+        } catch (_err) { /* ignore */ }
+      }
+    }
+    setTimeout(() => { suppressPositionSave = false; }, 350);
     return;
   }
 
@@ -1588,6 +1638,9 @@ function showEmpty() {
   docPage.hidden = true;
   docEmpty.hidden = false;
   topbarCrumb.hidden = true;
+  const crumbSep = $("topbar-crumb-sep");
+  if (crumbSep) crumbSep.hidden = true;
+  clearComposerQuote();
   docEmpty.innerHTML = "";
   currentDoc = null;
   updateWorkspaceDocument();
@@ -1669,6 +1722,16 @@ async function refreshSessionQuiet() {
 // ------------------------------------------------------------
 function collectPosition() {
   if (!ready() || !currentVersionId || !currentBlocks.length) return null;
+  if (currentViewMode === "pdf") {
+    const bid = findBlockForPdfPage(pdfReadingPage || 1) || currentBlocks[0]?.id || "";
+    if (!bid) return null;
+    return {
+      version_id: currentVersionId,
+      block_id: bid,
+      block_offset: 0,
+      scroll_ratio: 0,
+    };
+  }
   const nodes = Array.from(docBody.querySelectorAll(".doc-block[data-block-id]"));
   if (!nodes.length) return null;
   const scrollTop = docScroll.scrollTop;
@@ -1701,7 +1764,6 @@ function schedulePositionSave() {
 }
 
 async function savePositionNow(beacon = false) {
-  if (currentViewMode === "pdf") return;
   const position = collectPosition();
   if (!position || !currentDocId()) return;
   try {
@@ -1745,11 +1807,24 @@ docScroll.addEventListener("scroll", () => {
 window.addEventListener("learning:pdf-page", (event) => {
   pdfReadingPage = event.detail.page;
   updateWorkspaceDocument();
+  schedulePositionSave();
   scheduleChatSuggestions();
 });
 
 window.addEventListener("beforeunload", () => {
   savePositionNow(true);
+  if (notesDirty && notesDocId) {
+    fetch("/api/notes", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        doc_id: notesDocId,
+        title: notesTitle || undefined,
+        content: notesContentEl?.value || "",
+      }),
+      keepalive: true,
+    });
+  }
 });
 
 // ------------------------------------------------------------
@@ -1857,8 +1932,15 @@ function positionFloatingBox(box, rect, preferredAbove = true) {
   const bw = box.offsetWidth || 220;
   const bh = box.offsetHeight || 42;
   const pad = 10;
+  // 尽量将浮窗水平限制在中间阅读区内部，防止越界遮挡左栏课程或右侧笔记
+  const readingEl = $("reading");
+  const bounds = readingEl && readingEl.offsetWidth > bw + pad * 2
+    ? readingEl.getBoundingClientRect()
+    : { left: 0, right: window.innerWidth };
+  const minLeft = Math.max(pad, bounds.left + pad);
+  const maxLeft = Math.max(minLeft, Math.min(window.innerWidth - bw - pad, bounds.right - bw - pad));
   let left = (rect.left + rect.right) / 2 - bw / 2;
-  left = Math.max(pad, Math.min(window.innerWidth - bw - pad, left));
+  left = Math.max(minLeft, Math.min(maxLeft, left));
   let top = preferredAbove ? rect.top - bh - 10 : rect.bottom + 10;
   if (top < pad) top = rect.bottom + 10;
   if (top + bh > window.innerHeight - pad) top = Math.max(pad, window.innerHeight - bh - pad);
@@ -1881,6 +1963,8 @@ function openInlinePopover(info, rect) {
   }
   closeAnnotationPopover();
   inlineSelection = info;
+  // 框选区域没有划选文字时隐藏「入词库」，避免点后报错
+  if (btnInlineVocab) btnInlineVocab.hidden = !(info && (info.quote || "").trim());
   if (inlineAnnotateBox) inlineAnnotateBox.hidden = true;
   if (inlineAnnotateInput) inlineAnnotateInput.value = "";
   const anchor = rect && (rect.width || rect.height || rect.left || rect.top)
@@ -2189,6 +2273,7 @@ function clearComposerQuote() {
     chatQuoteThumb.removeAttribute("src");
   }
   if (chatQuoteText) chatQuoteText.textContent = "";
+  updateLlmStatus();
 }
 
 function attachComposerQuote(info) {
@@ -2219,6 +2304,8 @@ function attachComposerQuote(info) {
   closeBubble(true);
   openRightRail();
   switchTab("chat");
+  updateLlmStatus();
+  scheduleChatSuggestions();
   chatInput?.focus();
 }
 
@@ -2231,8 +2318,9 @@ btnInlineQuote?.addEventListener("click", () => {
   attachComposerQuote(info);
 });
 
+let vocabExtracting = false;
 btnInlineVocab?.addEventListener("click", async () => {
-  if (!inlineSelection) return;
+  if (!inlineSelection || vocabExtracting) return;
   const text = (inlineSelection.quote || "").trim();
   if (!text) {
     showToast("请先划选包含英文单词的文字");
@@ -2244,7 +2332,8 @@ btnInlineVocab?.addEventListener("click", async () => {
   }
   const docId = currentDocId();
   closeInlinePopover();
-  showToast("AI 正在拆解词根、词性与读音…", 4000);
+  vocabExtracting = true;
+  showToast("AI 正在拆解词根、词性与读音…", 15000);
   try {
     const res = await postJson("/api/vocab/extract", {
       text,
@@ -2255,12 +2344,14 @@ btnInlineVocab?.addEventListener("click", async () => {
     const words = added.map((item) => item.word).filter(Boolean).slice(0, 4).join("、");
     showToast(
       added.length
-        ? `已入词库 ${added.length} 词（${words}${added.length > 4 ? " 等" : ""}），可在「学习工具」背诵`
-        : "已更新词汇本",
+        ? `已入词库 ${added.length} 词（${words}${added.length > 4 ? " 等" : ""}），可在左侧「英语词汇本」背诵`
+        : "已更新英语词汇本",
       5000
     );
   } catch (err) {
     showToast(err.message || "词汇解析失败", 5000);
+  } finally {
+    vocabExtracting = false;
   }
 });
 btnInlineNote?.addEventListener("click", async () => {
@@ -2285,9 +2376,12 @@ inlineAnnotateInput?.addEventListener("keydown", (e) => {
   }
 });
 btnAnnotationPopoverClose?.addEventListener("click", () => closeAnnotationPopover());
+let inlineJustClosed = false;
 document.addEventListener("pointerdown", (e) => {
   if (inlinePopover && !inlinePopover.hidden && !inlinePopover.contains(e.target)) {
     closeInlinePopover();
+    inlineJustClosed = true;
+    setTimeout(() => { inlineJustClosed = false; }, 120);
   }
   if (
     annotationPopover &&
@@ -2309,6 +2403,7 @@ window.addEventListener("learning:pdf-rendered", () => {
 });
 
 function onBlockClick(e) {
+  if (inlineJustClosed) return;
   if (e.target.closest("a, button, .copy-btn, .margin-note-pin")) return;
   const sel = window.getSelection();
   if (sel && !sel.isCollapsed && sel.toString().trim()) return;
@@ -2453,7 +2548,10 @@ function renderChatSuggestions(questions = DEFAULT_CHAT_QUESTIONS, source = "def
     text.textContent = question;
     button.appendChild(text);
     button.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15 4v7a2 2 0 0 1-2 2H4m4-4-4 4 4 4"/></svg>');
-    button.addEventListener("click", () => sendChat(question, selection?.quote || ""));
+    button.addEventListener("click", () => {
+      const attached = pendingChatQuote;
+      sendChat(question, attached?.quote || selection?.quote || "", attached?.imageDataUrl || "");
+    });
     chatSuggestionsEl.appendChild(button);
   });
 }
@@ -2469,7 +2567,8 @@ function resetChatSuggestions() {
 
 function scheduleChatSuggestions() {
   clearTimeout(suggestionsTimer);
-  suggestionsTimer = setTimeout(refreshChatSuggestions, 600);
+  // 放宽防抖至 1800ms，避免快速翻阅 PDF 时高频触发上游建议请求
+  suggestionsTimer = setTimeout(refreshChatSuggestions, 1800);
 }
 
 async function refreshChatSuggestions() {
@@ -2478,10 +2577,12 @@ async function refreshChatSuggestions() {
     if (suggestionsKey) resetChatSuggestions();
     return;
   }
+  const activeQuote = (pendingChatQuote?.quote || selection?.quote || "").slice(0, 2000);
+  const activeBlock = pendingChatQuote?.blockId || selection?.blockId || (currentViewMode === "markdown" ? collectPosition()?.block_id : "") || "";
   const context = {
     doc_id: currentDocId(),
-    quote: selection?.quote?.slice(0, 2000) || "",
-    block_id: selection?.blockId || (currentViewMode === "markdown" ? collectPosition()?.block_id : "") || "",
+    quote: activeQuote,
+    block_id: activeBlock,
     page: currentViewMode === "pdf" ? pdfReadingPage : 0,
     ...(activeThreadId ? { thread_id: activeThreadId } : {}),
   };
@@ -2491,7 +2592,6 @@ async function refreshChatSuggestions() {
   suggestionsController?.abort();
   suggestionsController = new AbortController();
   const sequence = ++suggestionsSequence;
-  renderChatSuggestions();
   chatSuggestionsEl.setAttribute("aria-busy", "true");
   try {
     const data = await api("/api/chat/suggestions", {
@@ -2523,7 +2623,8 @@ function updateStreamingMessageEl(message) {
 }
 
 function renderChat() {
-  if (!currentDocId() || !chatMessages.length) {
+  // 允许空工作台下通过「跨资料提问」展示返回消息，不再因 !currentDocId() 强行清空
+  if (!chatMessages.length) {
     chatMessagesEl.replaceChildren();
     return;
   }
@@ -2594,7 +2695,7 @@ function renderChat() {
       chatMessages.splice(Math.max(0, idx - 1), 2);
       renderChat();
       if (retry.kind === "ask") askAcrossDocuments(retry.query);
-      else sendChat(retry.question, retry.quote);
+      else sendChat(retry.question, retry.quote, retry.imageDataUrl || "");
     });
   });
   chatMessagesEl.querySelectorAll("[data-open-api-settings]").forEach((btn) => {
@@ -2611,6 +2712,7 @@ function renderChat() {
       notesDirty = true;
       await saveNotesNow();
       if (notesDirty) await saveNotesNow();
+      showToast("已记入笔记");
     });
   });
   chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
@@ -2701,6 +2803,14 @@ async function sendChat(question, quote, imageDataUrl = "") {
     || (currentViewMode === "pdf" ? findBlockForPdfPage(pdfReadingPage) : (collectPosition()?.block_id || ""))
     || undefined;
   const sentPage = currentViewMode === "pdf" ? Number(pdfReadingPage || 1) : 0;
+  // 发出后立即清空输入框与引用卡片，给用户即时反馈
+  if (chatInput.value === inputAtSend) {
+    chatInput.value = "";
+    persistWorkspaceContext();
+  }
+  if (pendingChatQuote && (pendingChatQuote.quote === sentQuote || pendingChatQuote.imageDataUrl === sentImage)) {
+    clearComposerQuote();
+  }
   try {
     const data = await consumeSse(
       "/api/chat",
@@ -2732,17 +2842,13 @@ async function sendChat(question, quote, imageDataUrl = "") {
     );
     if (sendingDocId !== currentDocId() || sendingThreadId !== activeThreadId) return;
     if (!data) throw new Error("回答未正常结束，请重试");
+    for (const citation of data.citations || []) {
+      if (citation && citation.block_id) citeDocs[citation.block_id] = citation;
+    }
     activeThreadId = data.thread_id || sendingThreadId;
     if (activeThreadId) threadByDocument.set(sendingDocId, activeThreadId);
     chatMessages = data.messages || [];
     renderChat();
-    if (chatInput.value === inputAtSend) {
-      chatInput.value = "";
-      persistWorkspaceContext();
-    }
-    if (pendingChatQuote && (pendingChatQuote.quote === sentQuote || pendingChatQuote.imageDataUrl === sentImage)) {
-      clearComposerQuote();
-    }
     fetchLibraryData().catch(() => {});
   } catch (e) {
     if (sendingDocId === currentDocId() && sendingThreadId === activeThreadId) {
@@ -2761,7 +2867,7 @@ async function sendChat(question, quote, imageDataUrl = "") {
           content: e.message || "发送失败",
           error: true,
           needsApi: isMissingApiKeyError(e.message),
-          retry: { kind: "chat", question: q, quote: quote || "" },
+          retry: { kind: "chat", question: q, quote: sentQuote, imageDataUrl: sentImage },
         });
         renderChat();
         showToast(e.message, 5000);
@@ -2782,6 +2888,7 @@ btnChatSend.addEventListener("click", () => {
 btnChatStop?.addEventListener("click", () => {
   activeStreamController?.abort();
 });
+chatInput.addEventListener("input", () => updateLlmStatus());
 chatInput.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
@@ -3058,9 +3165,14 @@ function syncNotesEditorFromValue() {
     return;
   }
   setMarkdownHtml(notesEditorEl, raw);
-  notesEditorEl.querySelectorAll("button.note-src-chip").forEach((chip) => {
-    chip.setAttribute("contenteditable", "false");
+  notesEditorEl.querySelectorAll("button.note-src-chip, .katex, .katex-display, a.cite").forEach((el) => {
+    el.setAttribute("contenteditable", "false");
   });
+}
+
+function extractKatexTex(node) {
+  const ann = node.querySelector('annotation[encoding="application/x-tex"]');
+  return ann ? (ann.textContent || "").trim() : "";
 }
 
 function serializeInlineNode(node) {
@@ -3068,12 +3180,35 @@ function serializeInlineNode(node) {
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const tag = node.tagName.toLowerCase();
   if (tag === "br") return "\n";
+  // 还原 KaTeX 渲染公式，防止编辑笔记时把 MathML + HTML 拼成重复乱码
+  if (node.classList.contains("katex-display")) {
+    const tex = extractKatexTex(node);
+    return tex ? `$$${tex}$$` : "";
+  }
+  if (node.classList.contains("katex")) {
+    const tex = extractKatexTex(node);
+    return tex ? `$${tex}$` : "";
+  }
   if (tag === "button" && node.classList.contains("note-src-chip")) {
     const label = (node.textContent || "").replace(/^↗\s*/, "").trim() || "原文";
     const params = [];
     if (node.dataset.page) params.push(`page=${node.dataset.page}`);
     if (node.dataset.blockId) params.push(`block=${encodeURIComponent(node.dataset.blockId)}`);
     return params.length ? `[${label}](#src:${params.join("&")})` : "";
+  }
+  if (tag === "a") {
+    if (node.classList.contains("cite") && node.dataset.blockId) {
+      return `[cite:${node.dataset.blockId}]`;
+    }
+    const href = (node.getAttribute("href") || "").trim();
+    const label = Array.from(node.childNodes).map(serializeInlineNode).join("").trim();
+    if (href && !href.startsWith("#block-") && label) return `[${label}](${href})`;
+    return label;
+  }
+  if (tag === "img") {
+    const src = (node.getAttribute("src") || "").trim();
+    const alt = (node.getAttribute("alt") || "").trim();
+    return src ? `![${alt}](${src})` : "";
   }
   const inner = Array.from(node.childNodes).map(serializeInlineNode).join("");
   if (!inner) return "";
@@ -3095,10 +3230,37 @@ function editorHtmlToMarkdown(root) {
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const tag = node.tagName.toLowerCase();
-    if (tag === "h1" || tag === "h2" || tag === "h3") {
-      const hashes = tag === "h1" ? "#" : tag === "h2" ? "##" : "###";
+    if (tag === "hr") {
+      blocks.push("---");
+      return;
+    }
+    if (node.classList.contains("math-display") || node.classList.contains("katex-display")) {
+      const tex = extractKatexTex(node);
+      if (tex) blocks.push(`$$\n${tex}\n$$`);
+      return;
+    }
+    if (/^h[1-6]$/.test(tag)) {
+      const hashes = "#".repeat(Number(tag[1]));
       const txt = Array.from(node.childNodes).map(serializeInlineNode).join("").trim();
       if (txt) blocks.push(`${hashes} ${txt}`);
+      return;
+    }
+    if (tag === "table") {
+      const rows = Array.from(node.querySelectorAll("tr")).map((tr) =>
+        Array.from(tr.children).map((cell) =>
+          Array.from(cell.childNodes).map(serializeInlineNode).join("").trim().replace(/\|/g, "\\|")
+        )
+      ).filter((r) => r.length > 0);
+      if (rows.length) {
+        const colCount = Math.max(...rows.map((r) => r.length));
+        const padRow = (r) => Array.from({ length: colCount }, (_, i) => r[i] || "");
+        const lines = [
+          `| ${padRow(rows[0]).join(" | ")} |`,
+          `| ${Array.from({ length: colCount }, () => "---").join(" | ")} |`,
+          ...rows.slice(1).map((r) => `| ${padRow(r).join(" | ")} |`),
+        ];
+        blocks.push(lines.join("\n"));
+      }
       return;
     }
     if (tag === "blockquote") {
@@ -3129,8 +3291,14 @@ function editorHtmlToMarkdown(root) {
       return;
     }
     if (tag === "pre") {
-      const code = (node.textContent || "").trimEnd();
+      const codeEl = node.querySelector("code") || node;
+      const code = (codeEl.textContent || "").trimEnd();
       if (code) blocks.push(`\`\`\`\n${code}\n\`\`\``);
+      return;
+    }
+    if (tag === "img") {
+      const mdImg = serializeInlineNode(node);
+      if (mdImg) blocks.push(mdImg);
       return;
     }
     const text = Array.from(node.childNodes).map(serializeInlineNode).join("").trim();
@@ -3356,6 +3524,17 @@ function exportNotes() {
   showToast("已导出 Markdown");
 }
 
+function formatSyncTime(raw) {
+  if (!raw) return "";
+  const text = String(raw).trim();
+  const m = text.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})/);
+  if (!m) return text;
+  const today = new Date();
+  const mm = String(today.getMonth() + 1).padStart(2, "0");
+  const dd = String(today.getDate()).padStart(2, "0");
+  return m[2] === mm && m[3] === dd ? m[4] : `${m[2]}-${m[3]} ${m[4]}`;
+}
+
 async function loadNotes(docId) {
   notesDocId = docId;
   notesDirty = false;
@@ -3374,7 +3553,7 @@ async function loadNotes(docId) {
     notesContentEl.value = notesContent;
     syncNotesEditorFromValue();
     resetNotesUndo();
-    setSaveState("is-ok", data.updated_at ? `已同步 · ${data.updated_at}` : "");
+    setSaveState("is-ok", data.updated_at ? `已同步 · ${formatSyncTime(data.updated_at)}` : "");
   } catch (e) {
     setSaveState("is-err", "加载失败");
   }
@@ -3410,7 +3589,7 @@ async function performNotesSave() {
     if (savingDocId !== notesDocId) return true;
     notesContent = data.content != null ? data.content : content;
     notesDirty = notesContentEl.value !== content;
-    setSaveState("is-ok", data.updated_at ? `已保存 · ${data.updated_at}` : "已保存");
+    setSaveState("is-ok", data.updated_at ? `已保存 · ${formatSyncTime(data.updated_at)}` : "已保存");
     if (data.overview) {
       libraryState.overview = data.overview;
         const doc = documents.find((d) => d.id === notesDocId);
@@ -3519,6 +3698,7 @@ async function loadTopbarProfile() {
 function updateLlmStatus() {
   const canAI = ready() && llmConfigured();
   btnChatSend.disabled = !canAI || chatSending;
+  btnChatSend.title = !llmConfigured() ? "请先点击左上角「设置 → API 配置」填写 API Key" : "发送 (Ctrl+Enter)";
   if (btnChatStop) btnChatStop.hidden = !chatSending;
   chatSuggestionsEl.querySelectorAll("button").forEach((button) => { button.disabled = chatSending; });
   // 公网调研锁定模式：禁用设置弹窗内的 API 写操作与学习数据清空按钮。
@@ -3656,10 +3836,11 @@ function renderMarkdown(md) {
       i++;
       continue;
     }
-    if (line.trim() === "$$") {
+    if (line.trim() === "$$" || line.trim() === "\\[") {
+      const endMark = line.trim() === "$$" ? "$$" : "\\]";
       const parts = [];
       i++;
-      while (i < lines.length && lines[i].trim() !== "$$") {
+      while (i < lines.length && lines[i].trim() !== endMark) {
         parts.push(lines[i]);
         i++;
       }
@@ -3667,7 +3848,7 @@ function renderMarkdown(md) {
       out.push(mathDisplayHtml(parts.join("\n")));
       continue;
     }
-    const displayOne = line.match(/^\s*\$\$(.+)\$\$\s*$/);
+    const displayOne = line.match(/^\s*\$\$(.+)\$\$\s*$/) || line.match(/^\s*\\\[(.+)\\\]\s*$/);
     if (displayOne) {
       out.push(mathDisplayHtml(displayOne[1]));
       i++;
@@ -3708,13 +3889,13 @@ function renderMarkdown(md) {
     }
     m = line.match(/^\s*[-*+]\s+(.*)$/);
     if (m) {
-      out.push(`<li>${inline(m[1])}</li>`);
+      out.push(`<li data-list="ul">${inline(m[1])}</li>`);
       i++;
       continue;
     }
     m = line.match(/^\s*\d+\.\s+(.*)$/);
     if (m) {
-      out.push(`<li>${inline(m[1])}</li>`);
+      out.push(`<li data-list="ol">${inline(m[1])}</li>`);
       i++;
       continue;
     }
@@ -3755,16 +3936,18 @@ function renderMarkdown(md) {
   }
   if (inCode) flushCode();
   let result = out.join("\n");
-  result = result.replace(/(<li>.*?<\/li>\s*)+/gs, (m) => `<ul>${m}</ul>`);
+  result = result.replace(/(<li data-list="ol">.*?<\/li>\s*)+/gs, (m) => `<ol>${m.replace(/ data-list="ol"/g, "")}</ol>`);
+  result = result.replace(/(<li data-list="ul">.*?<\/li>\s*)+/gs, (m) => `<ul>${m.replace(/ data-list="ul"/g, "")}</ul>`);
   result = result.replace(/\[cite:([0-9a-fA-F]{8,})\]/g, (_all, blockId) => {
     const meta = citeDocs[blockId] || {};
     const title = meta.title
       ? `来源：${meta.title}${meta.locator ? ` · ${meta.locator}` : ""}`
-      : "原文";
+      : (meta.locator ? `来源：${meta.locator}` : "原文");
+    const chipLabel = meta.locator ? meta.locator : "原文";
     const docAttr = meta.doc_id ? ` data-doc-id="${escapeAttr(meta.doc_id)}"` : "";
     return `<a href="#block-${blockId}" class="cite" data-block-id="${blockId}"${docAttr} title="${escapeAttr(
       title
-    )}">原文</a>`;
+    )}">${escapeHtml(chipLabel)}</a>`;
   });
   return result;
 }
@@ -3803,28 +3986,39 @@ function inline(text) {
   const mathSlots = [];
   const imgSlots = [];
   const linkSlots = [];
-  const stashCode = (m) => {
-    codeSlots.push(m[1]);
+  // JS String.replace 回调签名是 (match, g1, g2, ...)，按捕获组参数接收，避免误按字符串下标截取单字
+  const stashCode = (_m, g1) => {
+    codeSlots.push(g1);
     return `${PH_CODE}C${codeSlots.length - 1}${PH_CODE}`;
   };
-  const stashDollarMath = (m) => {
-    mathSlots.push(`$${m[1]}$`);
+  const stashDollarMath = (_m, g1) => {
+    mathSlots.push(`$${g1}$`);
     return `${PH_MATH}${mathSlots.length - 1}${PH_MATH}`;
   };
-  const stashParenMath = (m) => {
-    mathSlots.push(`\\(${m[1]}\\)`);
+  const stashParenMath = (_m, g1) => {
+    mathSlots.push(`\\(${g1}\\)`);
     return `${PH_MATH}${mathSlots.length - 1}${PH_MATH}`;
   };
-  const stashMdImg = (m) => {
-    imgSlots.push([m[1], m[2]]);
+  const stashBracketMath = (_m, g1) => {
+    mathSlots.push(`\\[${g1}\\]`);
+    return `${PH_MATH}${mathSlots.length - 1}${PH_MATH}`;
+  };
+  const stashDoubleDollarMath = (_m, g1) => {
+    mathSlots.push(`$$${g1}$$`);
+    return `${PH_MATH}${mathSlots.length - 1}${PH_MATH}`;
+  };
+  const stashMdImg = (_m, g1, g2) => {
+    imgSlots.push([g1, g2]);
     return `${PH_IMG}${imgSlots.length - 1}${PH_IMG}`;
   };
-  const stashLink = (m) => {
-    linkSlots.push([m[1], m[2]]);
+  const stashLink = (_m, g1, g2) => {
+    linkSlots.push([g1, g2]);
     return `${PH_LINK}${linkSlots.length - 1}${PH_LINK}`;
   };
   let t = String(text);
   t = t.replace(/`([^`]+)`/g, stashCode);
+  t = t.replace(/\$\$(.+?)\$\$/g, stashDoubleDollarMath);
+  t = t.replace(/\\\[(.+?)\\\]/g, stashBracketMath);
   t = t.replace(/(?<!\$)\$(?!\$)(.+?)(?<!\$)\$(?!\$)/g, stashDollarMath);
   t = t.replace(/\\\((.+?)\\\)/g, stashParenMath);
   t = t.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, stashMdImg);
@@ -3920,11 +4114,7 @@ function attachHashLinks(root) {
 }
 
 function bindBlockClicks() {
-  docBody.querySelectorAll(".doc-block").forEach((block) => {
-    if (block.dataset.bound) return;
-    block.dataset.bound = "1";
-    block.addEventListener("click", onBlockClick);
-  });
+  // 点击事件已通过 docBody 委托给 onBlockClick，避免逐块重复绑定导致弹窗闪跳
 }
 
 // 课程与导航入口复用现有导入、阅读和设置弹窗，不创建独立整页。

@@ -367,7 +367,7 @@ def build_sky_data() -> dict[str, Any]:
 
     unassigned = [doc for did, doc in ready_docs.items() if did not in assigned_doc_ids]
     if unassigned:
-        graph = _build_course_graph("unassigned", "全部资料", unassigned, signals)
+        graph = _build_course_graph("unassigned", "未分组资料", unassigned, signals)
         if graph:
             courses_out.append(graph)
 
@@ -467,7 +467,7 @@ def generate_ai_sky_graph(course_id: str) -> dict[str, Any]:
         raise ValueError("资料库中还没有解析完成的资料")
 
     target_id = (course_id or "").strip()
-    course_name = "全部资料"
+    course_name = "未分组资料"
     doc_list: list[dict[str, Any]] = []
     assigned_ids: set[str] = set()
     courses = store.list_courses()
@@ -482,7 +482,7 @@ def generate_ai_sky_graph(course_id: str) -> dict[str, Any]:
         unassigned = [doc for did, doc in ready_docs.items() if did not in assigned_ids]
         if unassigned:
             target_id = "unassigned"
-            course_name = "全部资料"
+            course_name = "未分组资料"
             doc_list = unassigned
         elif courses:
             for c in courses:

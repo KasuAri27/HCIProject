@@ -1,8 +1,12 @@
-<section class="vocab-tool" id="vocab-tool" hidden aria-label="英语词汇本">
+<section class="vocab-tool" id="vocab-tool" hidden aria-labelledby="vocab-tool-title">
+  <header class="vocab-tool-heading">
+    <h1 id="vocab-tool-title">英语词汇本</h1>
+  </header>
   <div class="vocab-head">
     <form class="vocab-add-form" id="vocab-add-form">
-      <input id="vocab-input" type="text" placeholder="输入英文单词、短语或句子，由 AI 拆解词根、词性与读音入库…" autocomplete="off">
-      <button type="submit" id="vocab-extract-btn" class="btn btn-primary">AI 拆词入库</button>
+      <label class="sr-only" for="vocab-input">添加英文单词或短语</label>
+      <input id="vocab-input" type="text" placeholder="输入英文单词、短语或句子，按回车由 AI 拆解词根、音标与释义…" autocomplete="off">
+      <button type="submit" id="vocab-extract-btn" class="btn btn-primary">+ 添加单词</button>
     </form>
     <div class="vocab-controls">
       <div class="vocab-filter" role="group" aria-label="词汇筛选">

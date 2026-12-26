@@ -20,8 +20,14 @@ SYSTEM_RULES = (
 )
 
 
+_ZH_STOP_PHRASES = (
+    "什么叫做", "什么是", "什么叫", "为什么", "怎么样", "怎么", "如何",
+    "请问", "请帮我", "帮我", "一下", "解释", "介绍", "有什么",
+)
+
+
 def keywords(query: str) -> list[str]:
-    """把查询拆成可做子串匹配的关键词，兼顾中文短句与英文术语。"""
+    """把查询拆成可做子串匹配的关键词，兼顾中文短句（如「什么是过拟合」）与英文术语。"""
     text = (query or "").strip()
     if not text:
         return []
@@ -31,15 +37,24 @@ def keywords(query: str) -> list[str]:
     out: list[str] = []
     for token in tokens:
         if re.fullmatch(r"[\u4e00-\u9fff]+", token):
+            cleaned = token
+            for stop in _ZH_STOP_PHRASES:
+                cleaned = cleaned.replace(stop, " ")
+            parts = [p for p in cleaned.split() if len(p) >= 2]
+            pieces: list[str] = []
             if len(token) <= 6:
+                pieces.append(token)
+            for part in parts:
+                if len(part) <= 6:
+                    pieces.append(part)
+                if len(part) >= 4:
+                    for size in (3, 2):
+                        for i in range(0, len(part) - size + 1):
+                            pieces.append(part[i : i + size])
+                        if len(out) + len(pieces) >= MAX_KEYWORDS:
+                            break
+            if not pieces:
                 pieces = [token]
-            else:
-                pieces = []
-                for size in (3, 2):
-                    for i in range(0, len(token) - size + 1):
-                        pieces.append(token[i : i + size])
-                    if len(out) + len(pieces) >= MAX_KEYWORDS:
-                        break
         else:
             pieces = [token.lower()]
         for piece in pieces:

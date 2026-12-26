@@ -158,19 +158,19 @@ def _build_llm_messages(
     return messages
 
 
-def _current_page_excerpt(doc_id: str, page: int) -> tuple[str, str]:
+def _current_page_excerpt(doc_id: str, page: int) -> tuple[str, str, list[dict]]:
     """按页码实时提取当前阅读页的全部内容块，供 AI 直接理解用户正在看的这一页。"""
     if page < 1:
-        return "", ""
-    doc = store.get_document(doc_id)
-    version_id = (doc or {}).get("current_version_id")
-    if not version_id:
-        return "", ""
-    blocks = store.list_blocks(version_id)
-    matched = []
+        return "", "", []
+    content = store.get_document_content(doc_id)
+    if not content:
+        return "", "", []
+    blocks = content.get("blocks") or []
+    matched_text: list[str] = []
+    matched_blocks: list[dict] = []
     first_block_id = ""
     for blk in blocks:
-        loc = blk.get("locator") or {}
+        loc = blk.get("source_locator") or {}
         num = loc.get("page") or loc.get("slide") or 0
         try:
             if int(num) != page:
@@ -181,10 +181,12 @@ def _current_page_excerpt(doc_id: str, page: int) -> tuple[str, str]:
             first_block_id = blk.get("id") or ""
         text = (blk.get("text") or "").strip()
         if text:
-            matched.append(f"[cite:{blk['id']}] {text}")
-    if not matched:
-        return "", first_block_id
-    return "\n\n".join(matched)[:6000], first_block_id
+            # 统一使用 [B:<block_id>] 标记，与 ai_context 引用白名单约定保持一致
+            matched_text.append(f"[B:{blk['id']}] {text}")
+            matched_blocks.append(blk)
+    if not matched_text:
+        return "", first_block_id, []
+    return "\n\n".join(matched_text)[:6000], first_block_id, matched_blocks
 
 
 def _prepare_llm_context(
@@ -198,7 +200,7 @@ def _prepare_llm_context(
 ) -> tuple[dict, list[dict]]:
     """校验文档状态并组装带当前阅读页、引用编号与笔记上下文的对话消息。"""
     _document(doc_id)
-    page_excerpt, page_first_block = _current_page_excerpt(doc_id, page)
+    page_excerpt, page_first_block, page_blocks = _current_page_excerpt(doc_id, page)
     effective_block = block_id or page_first_block
     context = ai_context.build_context(
         doc_id,
@@ -206,6 +208,19 @@ def _prepare_llm_context(
         quote=quote,
         focus_block_id=effective_block,
     )
+    # 将当前阅读页的内容块补入引用白名单，防止长文档截断时当页引用被误杀
+    allowed = context.setdefault("blocks", {})
+    for blk in page_blocks:
+        bid = blk.get("id")
+        if bid and bid not in allowed:
+            allowed[bid] = blk
+    if "block_ids" in context and isinstance(context["block_ids"], list):
+        existing_ids = set(context["block_ids"])
+        for blk in page_blocks:
+            bid = blk.get("id")
+            if bid and bid not in existing_ids:
+                context["block_ids"].append(bid)
+                existing_ids.add(bid)
     history = store.get_chat(doc_id, thread_id)
     note = store.get_note(doc_id).get("content") or ""
     page_prefix = (

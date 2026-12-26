@@ -1,9 +1,12 @@
-.tools-page {
+body.tools-page {
   background: var(--panel);
   display: flex;
+  height: auto;
   min-height: 100vh;
   min-height: 100dvh;
   margin: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .tools-header {
   flex: 0 0 196px;
@@ -123,6 +126,13 @@
 .function-tool-keypad button:hover, .function-tool-series button:hover { background: var(--accent-wash); }
 .function-tool-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .function-tool-error { color: #aa3039; font: 12px/1.5 var(--font-ui); margin: 0; overflow-wrap: anywhere; }
+.function-tool-notice {
+  margin: 0;
+  padding: 5px 13px 8px;
+  color: var(--accent-2);
+  font: 12px/1.45 var(--font-ui);
+  background: var(--accent-wash);
+}
 .function-tool-series { list-style: none; padding: 0; margin: 0; display: grid; gap: 5px; }
 .function-tool-series:empty { display: none; }
 .function-tool-series li { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 32px; gap: 4px; }
@@ -147,11 +157,14 @@
 .function-tool-graph > .function-tool-error { padding: 0 13px 7px; }
 #function-plot {
   width: 100%;
-  height: clamp(245px, 33vh, 380px);
+  height: clamp(260px, 38vh, 420px);
   display: block;
   background: var(--function-paper);
   border-top: 1px solid var(--rule-soft);
+  cursor: grab;
+  touch-action: none;
 }
+#function-plot:active { cursor: grabbing; }
 .function-plot-grid { stroke: var(--function-grid); }
 .function-plot-axis { stroke: var(--function-axis); }
 #function-plot text { fill: var(--ink-2); font: 11px var(--font-ui); }

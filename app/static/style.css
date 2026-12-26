@@ -1523,10 +1523,10 @@ body.is-resizing {
   text-align: center;
 }
 
-/* Toast */
+/* Toast：抬高至 PDF 底部悬浮工具栏之上，避免遮挡缩放与框选按钮 */
 .toast {
   position: fixed;
-  bottom: 26px;
+  bottom: 66px;
   left: 50%;
   z-index: 200;
   max-width: min(560px, 88vw);
@@ -2071,11 +2071,16 @@ body.focus-mode .workbench {
 /* ---------- 第四阶段：全文检索、跨资料引用与版本提示 ---------- */
 .search-panel {
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
   margin: 0 10px 8px;
   padding: 8px 9px;
   background: var(--page);
   border: 1px solid var(--rule);
   border-radius: var(--radius);
+}
+.search-panel[hidden] {
+  display: none !important;
 }
 .search-head {
   display: flex;
@@ -2087,19 +2092,35 @@ body.focus-mode .workbench {
 .search-results {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   max-height: 34vh;
   overflow-y: auto;
+  color: var(--ink);
 }
 .search-hit {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   width: 100%;
-  padding: 6px 7px;
+  padding: 6px 8px;
   text-align: left;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 4px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--rule-soft);
+  border-radius: 5px;
   cursor: pointer;
+}
+.search-hit-head {
+  font: 600 11.5px/1.35 var(--font-ui);
+  color: var(--accent-2);
+}
+.search-hit-snippet {
+  font: 11.5px/1.45 var(--font-ui);
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .search-hit:hover,
 .search-hit:focus-visible {
@@ -2520,6 +2541,16 @@ body.rail-right-closed #gutter-right {
 }
 
 /* ---------- PDF 底部悬浮控制条与 AI 流式反馈 ---------- */
+.pdf-stage .pdfViewer {
+  padding-bottom: 68px;
+}
+.msg-streaming .msg-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.doc-empty:empty {
+  display: none;
+}
 .pdf-page-indicator {
   bottom: 62px;
 }
@@ -2956,6 +2987,8 @@ body.rail-right-closed #gutter-right {
 .pdf-anno-rect.is-text {
   background: rgba(253, 224, 71, 0.34);
   mix-blend-mode: multiply;
+  /* 允许穿透高亮层继续划选和复制 PDF 文字，批注详情通过页边角标打开 */
+  pointer-events: none;
 }
 .pdf-anno-rect.is-text:hover {
   background: rgba(250, 204, 21, 0.52);

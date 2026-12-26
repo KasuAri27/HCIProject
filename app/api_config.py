@@ -430,10 +430,16 @@ def upsert_provider(payload: dict) -> dict:
         providers.append(provider)
 
     active = cfg["active"]
+    enabled = [m["id"] for m in models if m["enabled"]]
     if active.get("provider_id") == provider_id:
-        enabled = [m["id"] for m in models if m["enabled"]]
         if active.get("model") not in enabled:
             active["model"] = enabled[0] if enabled else ""
+    elif key and enabled:
+        # 当前激活服务商尚未配置 API Key 时，自动切换到刚配置好 Key 的服务商，避免「保存变绿但仍不可用」的 UX 陷阱
+        current_active = _provider_map(providers).get(active.get("provider_id") or "")
+        if not current_active or not (current_active.get("api_key") or "").strip():
+            active["provider_id"] = provider_id
+            active["model"] = enabled[0]
     _write(cfg)
     return _public_provider(provider)
 
